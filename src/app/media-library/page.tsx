@@ -1,0 +1,827 @@
+
+"use client";
+
+import { useRef, useState } from "react";
+import type {
+  ChangeEvent,
+  InputHTMLAttributes,
+} from "react";
+import { createClient } from "@/lib/supabase/client";
+import * as tus from "tus-js-client";
+
+const BUCKET = "bgameworld-media";
+const MAX_FILE_SIZE = 50 * 1024 * 1024;
+
+type Category = {
+  id: string;
+  name: string;
+};
+
+type UploadStatus =
+  | "ready"
+  | "uploading"
+  | "uploaded"
+  | "skipped"
+  | "failed";
+
+type UploadItem = {
+  id: string;
+  file: File;
+  category: string | null;
+  status: UploadStatus;
+  progress: number;
+  message: string;
+};
+
+const allowedExtensions = [
+  ".mp4",
+  ".mov",
+  ".m4v",
+  ".jpg",
+  ".jpeg",
+  ".png",
+  ".webp",
+  ".gif",
+  ".heic",
+  ".avif",
+];
+
+function getRelativePath(file: File): string {
+  return (
+    file as File & { webkitRelativePath?: string }
+  ).webkitRelativePath || file.name;
+}
+
+function getCategoryName(file: File): string | null {
+  const path = getRelativePath(file).toLowerCase();
+  const folders = path.split("/");
+
+  const mrBeanIndex = folders.findIndex(
+    (folder) => folder.trim() === "mr. bean"
+  );
+
+  if (mrBeanIndex !== -1) {
+    return "Mr Bean";
+  }
+
+  const puzzleIndex = folders.findIndex(
+    (folder) => folder.trim() === "mrbean-puzzle-pack"
+  );
+
+  if (puzzleIndex !== -1) {
+    const puzzleContents = folders.slice(puzzleIndex + 1);
+
+    if (
+      puzzleContents.some(
+        (folder) =>
+          folder === "videos" ||
+          folder === "pictures" ||
+          folder === "polls"
+      )
+    ) {
+      return "Puzzle";
+    }
+  }
+
+  return null;
+}
+
+function getMediaType(file: File): "image" | "video" {
+  if (file.type.startsWith("image/")) {
+    return "image";
+  }
+
+  const name = file.name.toLowerCase();
+
+  if (
+    [
+      ".jpg",
+      ".jpeg",
+      ".png",
+      ".webp",
+      ".gif",
+      ".heic",
+      ".avif",
+    ].some((ext) => name.endsWith(ext))
+  ) {
+    return "image";
+  }
+
+  return "video";
+}
+
+function getContentType(file: File): string {
+  if (file.type) return file.type;
+
+  const name = file.name.toLowerCase();
+
+  const types: Record<string, string> = {
+    ".mp4": "video/mp4",
+    ".mov": "video/quicktime",
+    ".m4v": "video/x-m4v",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".heic": "image/heic",
+    ".avif": "image/avif",
+  };
+
+  const extension = allowedExtensions.find((ext) =>
+    name.endsWith(ext)
+  );
+
+  return extension
+    ? types[extension]
+    : "application/octet-stream";
+}
+
+function safePath(value: string): string {
+  return value
+    .replace(/[^\w.\-() ]/g, "_")
+    .replace(/\s+/g, "_");
+}
+
+function getStoragePath(
+  userId: string,
+  category: string,
+  file: File
+): string {
+  const relativePath = getRelativePath(file);
+
+  const safeRelativePath = relativePath
+    .split("/")
+    .slice(1)
+    .map(safePath)
+    .join("/");
+
+  return `${userId}/${safePath(category)}/${safeRelativePath}`;
+}
+
+export default function MediaLibraryPage() {
+  const supabase = createClient();
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const [queue, setQueue] = useState<UploadItem[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  function updateItem(
+    id: string,
+    changes: Partial<UploadItem>
+  ) {
+    setQueue((current) =>
+      current.map((item) =>
+        item.id === id ? { ...item, ...changes } : item
+      )
+    );
+  }
+
+  function selectFolder(event: ChangeEvent<HTMLInputElement>) {
+    setError("");
+    setMessage("");
+
+    const files = Array.from(event.target.files || []);
+
+    event.target.value = "";
+
+    const supportedFiles = files.filter((file) =>
+      allowedExtensions.some((extension) =>
+        file.name.toLowerCase().endsWith(extension)
+      )
+    );
+
+    const newItems: UploadItem[] = supportedFiles.map((file) => {
+      const category = getCategoryName(file);
+      const relativePath = getRelativePath(file);
+      const oversized = file.size > MAX_FILE_SIZE;
+
+      return {
+        id: `${relativePath}-${file.size}-${file.lastModified}`,
+        file,
+        category,
+        status:
+          !category || oversized ? "skipped" : "ready",
+        progress: 0,
+        message: oversized
+          ? "Skipped: exceeds Supabase 50 MB limit"
+          : category
+            ? "Ready to upload"
+            : `Not in a recognised folder. Path: ${relativePath}`,
+      };
+    });
+
+    setQueue((current) => {
+      const existingIds = new Set(
+        current.map((item) => item.id)
+      );
+
+      const additions = newItems.filter(
+        (item) => !existingIds.has(item.id)
+      );
+
+      const combined = [...current, ...additions];
+
+      const recognised = combined.filter(
+        (item) =>
+          item.category !== null &&
+          item.file.size <= MAX_FILE_SIZE
+      ).length;
+
+      const skipped = combined.filter(
+        (item) => item.status === "skipped"
+      ).length;
+
+      setMessage(
+        `${additions.length} new files added. ${recognised} ready to upload and ${skipped} skipped in total.`
+      );
+
+      return combined;
+    });
+  }
+
+  // Get a fresh Supabase access token when necessary.
+  async function getFreshAccessToken(): Promise<string> {
+    const {
+      data: { session },
+      error,
+    } = await supabase.auth.getSession();
+
+    if (error || !session) {
+      throw new Error(
+        "Your session has expired. Please sign in again."
+      );
+    }
+
+    // Refresh when the token has less than two minutes remaining.
+    if (
+      session.expires_at &&
+      session.expires_at * 1000 <= Date.now() + 120_000
+    ) {
+      const {
+        data: { session: refreshedSession },
+        error: refreshError,
+      } = await supabase.auth.refreshSession();
+
+      if (refreshError || !refreshedSession) {
+        throw new Error(
+          "Could not refresh your login. Please sign in again."
+        );
+      }
+
+      return refreshedSession.access_token;
+    }
+
+    return session.access_token;
+  }
+
+  async function uploadFile(
+    item: UploadItem,
+    userId: string,
+    projectId: string,
+    publishableKey: string,
+    categoryId: string
+  ) {
+    const mediaType = getMediaType(item.file);
+    const contentType = getContentType(item.file);
+
+    const storagePath = getStoragePath(
+      userId,
+      item.category!,
+      item.file
+    );
+
+    const pathParts = storagePath.split("/");
+    const fileName = pathParts.pop()!;
+    const folderPath = pathParts.join("/");
+
+    // Check Storage first to prevent re-uploading existing files.
+    const {
+      data: existingObjects,
+      error: listError,
+    } = await supabase.storage
+      .from(BUCKET)
+      .list(folderPath, {
+        search: fileName,
+        limit: 100,
+      });
+
+    if (listError) {
+      throw new Error(
+        `Could not check existing Storage file: ${listError.message}`
+      );
+    }
+
+    const alreadyInStorage = (existingObjects || []).some(
+      (object) => object.name === fileName
+    );
+
+    if (!alreadyInStorage) {
+      await new Promise<void>((resolve, reject) => {
+        const upload = new tus.Upload(item.file, {
+          endpoint: `https://${projectId}.storage.supabase.co/storage/v1/upload/resumable`,
+
+          retryDelays: [0, 3000, 5000, 10000, 20000],
+
+          headers: {
+            apikey: publishableKey,
+          },
+
+          // Obtain a current access token before every TUS request.
+          onBeforeRequest: async (request) => {
+            const freshToken = await getFreshAccessToken();
+
+            request.setHeader(
+              "authorization",
+              `Bearer ${freshToken}`
+            );
+
+            request.setHeader("apikey", publishableKey);
+          },
+
+          uploadDataDuringCreation: true,
+          removeFingerprintOnSuccess: true,
+          chunkSize: 6 * 1024 * 1024,
+
+          metadata: {
+            bucketName: BUCKET,
+            objectName: storagePath,
+            contentType,
+            cacheControl: "3600",
+          },
+
+          onError(uploadError) {
+            reject(uploadError);
+          },
+
+          onProgress(bytesUploaded, bytesTotal) {
+            updateItem(item.id, {
+              progress: Math.round(
+                (bytesUploaded / bytesTotal) * 100
+              ),
+              status: "uploading",
+              message: "Uploading...",
+            });
+          },
+
+          onSuccess() {
+            resolve();
+          },
+        });
+
+        upload
+          .findPreviousUploads()
+          .then((previousUploads) => {
+            if (previousUploads.length > 0) {
+              upload.resumeFromPreviousUpload(
+                previousUploads[0]
+              );
+            }
+
+            upload.start();
+          })
+          .catch(reject);
+      });
+    }
+
+    // Check whether the database record already exists.
+    // This prevents duplicate records after an interrupted upload.
+    const {
+      data: existingRecords,
+      error: recordCheckError,
+    } = await supabase
+      .from("content")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("category_id", categoryId)
+      .eq("media_path", storagePath)
+      .limit(1);
+
+    if (recordCheckError) {
+      throw new Error(
+        `File is in Storage, but its database record could not be checked: ${recordCheckError.message}`
+      );
+    }
+
+    if (existingRecords && existingRecords.length > 0) {
+      return;
+    }
+
+    // Create the database record only if it doesn't exist.
+    const title = item.file.name.replace(/\.[^/.]+$/, "");
+
+    const { error: insertError } = await supabase
+      .from("content")
+      .insert({
+        user_id: userId,
+        category_id: categoryId,
+        title,
+        source_filename: item.file.name,
+        media_path: storagePath,
+        media_type: mediaType,
+        status: "draft",
+      });
+
+    if (insertError) {
+      throw new Error(
+        `File is in Storage, but database record failed: ${insertError.message}`
+      );
+    }
+  }
+
+  async function startUploads() {
+    if (uploading) return;
+
+    setError("");
+    setMessage("");
+
+    const readyItems = queue.filter(
+      (item) =>
+        item.category &&
+        item.file.size <= MAX_FILE_SIZE &&
+        (item.status === "ready" ||
+          item.status === "failed")
+    );
+
+    if (readyItems.length === 0) {
+      setError("There are no files ready to upload.");
+      return;
+    }
+
+    setUploading(true);
+
+    try {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError || !user) {
+        throw new Error(
+          "Please sign in again before uploading."
+        );
+      }
+
+      // Make sure the session can be refreshed before starting.
+      await getFreshAccessToken();
+
+      const { data: categories, error: categoryError } =
+        await supabase
+          .from("content_categories")
+          .select("id,name");
+
+      if (categoryError) {
+        throw new Error(categoryError.message);
+      }
+
+      const categoryMap = new Map<string, string>();
+
+      (categories as Category[]).forEach((category) => {
+        categoryMap.set(
+          category.name.toLowerCase(),
+          category.id
+        );
+      });
+
+      const projectUrl =
+        process.env.NEXT_PUBLIC_SUPABASE_URL!;
+
+      const projectId = new URL(projectUrl).hostname.split(".")[0];
+
+      const publishableKey =
+        process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
+
+      let completed = 0;
+      let failed = 0;
+      let skipped = 0;
+
+      for (const item of readyItems) {
+        const categoryId =
+          categoryMap.get(item.category!.toLowerCase()) ||
+          (item.category === "Puzzle"
+            ? categoryMap.get("puzzles")
+            : undefined);
+
+        if (!categoryId) {
+          updateItem(item.id, {
+            status: "skipped",
+            message: `Category "${item.category}" not found in Supabase`,
+          });
+
+          skipped++;
+          continue;
+        }
+
+        updateItem(item.id, {
+          status: "uploading",
+          progress: 0,
+          message: "Checking existing files...",
+        });
+
+        try {
+          await uploadFile(
+            item,
+            user.id,
+            projectId,
+            publishableKey,
+            categoryId
+          );
+
+          updateItem(item.id, {
+            status: "uploaded",
+            progress: 100,
+            message: "Uploaded and saved successfully",
+          });
+
+          completed++;
+        } catch (uploadError) {
+          updateItem(item.id, {
+            status: "failed",
+            message:
+              uploadError instanceof Error
+                ? uploadError.message
+                : "Upload failed",
+          });
+
+          failed++;
+        }
+      }
+
+      setMessage(
+        `Finished. Uploaded or recovered: ${completed}. Skipped: ${skipped}. Failed: ${failed}.`
+      );
+    } catch (uploadError) {
+      setError(
+        uploadError instanceof Error
+          ? uploadError.message
+          : "Something went wrong."
+      );
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  const readyCount = queue.filter(
+    (item) =>
+      item.category !== null &&
+      item.file.size <= MAX_FILE_SIZE &&
+      (item.status === "ready" ||
+        item.status === "failed")
+  ).length;
+
+  const uploadedCount = queue.filter(
+    (item) => item.status === "uploaded"
+  ).length;
+
+  const skippedCount = queue.filter(
+    (item) => item.status === "skipped"
+  ).length;
+
+  const failedCount = queue.filter(
+    (item) => item.status === "failed"
+  ).length;
+
+  const oversizedCount = queue.filter(
+    (item) => item.file.size > MAX_FILE_SIZE
+  ).length;
+
+  const mrBeanCount = queue.filter(
+    (item) =>
+      item.category === "Mr Bean" &&
+      item.file.size <= MAX_FILE_SIZE
+  ).length;
+
+  const puzzleVideoCount = queue.filter(
+    (item) =>
+      item.category === "Puzzle" &&
+      getMediaType(item.file) === "video" &&
+      item.file.size <= MAX_FILE_SIZE
+  ).length;
+
+  const puzzlePictureCount = queue.filter(
+    (item) =>
+      item.category === "Puzzle" &&
+      getMediaType(item.file) === "image" &&
+      item.file.size <= MAX_FILE_SIZE
+  ).length;
+
+  return (
+    <main className="min-h-screen bg-[#080b14] p-6 text-white md:p-10">
+      <div className="mx-auto max-w-6xl">
+        <div className="mb-8">
+          <p className="mb-2 text-sm font-semibold uppercase tracking-[0.2em] text-emerald-400">
+            BGameWorld Social Manager
+          </p>
+
+          <h1 className="text-3xl font-bold">
+            Media Library
+          </h1>
+
+          <p className="mt-2 text-sm text-slate-400">
+            Upload and organise your Mr Bean videos and puzzle pictures.
+          </p>
+        </div>
+
+        <section className="rounded-2xl border border-slate-800 bg-[#111827] p-6">
+          <h2 className="text-lg font-semibold">
+            Select your campaign folders
+          </h2>
+
+          <p className="mt-2 text-sm leading-6 text-slate-400">
+            Select your folders one at a time. Each selection will be
+            added to the same upload queue.
+          </p>
+
+          <div className="mt-4 space-y-2 text-sm text-slate-300">
+            <p>• MR. BEAN — Mr Bean videos</p>
+            <p>• MrBean-Puzzle-Pack/videos — Puzzle videos</p>
+            <p>• MrBean-Puzzle-Pack/pictures — Puzzle images</p>
+            <p>• MrBean-Puzzle-Pack/polls — Puzzle poll images</p>
+          </div>
+
+          <input
+            ref={inputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={selectFolder}
+            {...({
+              webkitdirectory: "",
+              directory: "",
+            } as InputHTMLAttributes<HTMLInputElement> & {
+              webkitdirectory?: string;
+              directory?: string;
+            })}
+          />
+
+          <button
+            type="button"
+            onClick={() => inputRef.current?.click()}
+            disabled={uploading}
+            className="mt-6 rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-black transition hover:bg-emerald-400 disabled:opacity-50"
+          >
+            Add folder to upload queue
+          </button>
+        </section>
+
+        {queue.length > 0 && (
+          <>
+            <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-4">
+                <p className="text-xs text-slate-400">Ready to upload</p>
+                <p className="mt-2 text-2xl font-bold">
+                  {readyCount}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-4">
+                <p className="text-xs text-slate-400">Uploaded</p>
+                <p className="mt-2 text-2xl font-bold text-emerald-400">
+                  {uploadedCount}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-4">
+                <p className="text-xs text-slate-400">Skipped</p>
+                <p className="mt-2 text-2xl font-bold text-yellow-400">
+                  {skippedCount}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-4">
+                <p className="text-xs text-slate-400">Failed</p>
+                <p className="mt-2 text-2xl font-bold text-red-400">
+                  {failedCount}
+                </p>
+              </div>
+            </section>
+
+            <section className="mt-4 rounded-2xl border border-slate-800 bg-[#111827] p-5">
+              <h2 className="mb-3 text-sm font-semibold text-slate-300">
+                Folder breakdown
+              </h2>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <p className="text-sm text-slate-400">
+                  Mr Bean videos:{" "}
+                  <strong className="text-white">
+                    {mrBeanCount}
+                  </strong>
+                </p>
+
+                <p className="text-sm text-slate-400">
+                  Puzzle videos:{" "}
+                  <strong className="text-white">
+                    {puzzleVideoCount}
+                  </strong>
+                </p>
+
+                <p className="text-sm text-slate-400">
+                  Puzzle pictures & polls:{" "}
+                  <strong className="text-white">
+                    {puzzlePictureCount}
+                  </strong>
+                </p>
+              </div>
+
+              <p className="mt-3 text-xs text-yellow-400">
+                Oversized files skipped: {oversizedCount}
+              </p>
+            </section>
+
+            <section className="mt-6 rounded-2xl border border-slate-800 bg-[#111827] p-6">
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                <div>
+                  <h2 className="text-lg font-semibold">
+                    Upload queue
+                  </h2>
+
+                  <p className="mt-1 text-sm text-slate-400">
+                    {queue.length} supported files selected
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={startUploads}
+                  disabled={uploading || readyCount === 0}
+                  className="rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-black hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {uploading ? "Uploading..." : "Start uploads"}
+                </button>
+              </div>
+
+              {message && (
+                <p className="mt-4 rounded-lg bg-emerald-500/10 p-3 text-sm text-emerald-300">
+                  {message}
+                </p>
+              )}
+
+              {error && (
+                <p className="mt-4 rounded-lg bg-red-500/10 p-3 text-sm text-red-300">
+                  {error}
+                </p>
+              )}
+
+              <div className="mt-6 max-h-[550px] space-y-3 overflow-y-auto">
+                {queue.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-xl border border-slate-800 bg-[#0b1220] p-4"
+                  >
+                    <div className="flex flex-col justify-between gap-2 sm:flex-row">
+                      <div className="min-w-0">
+                        <p className="break-all text-sm font-medium">
+                          {item.file.name}
+                        </p>
+
+                        <p className="mt-1 text-xs text-slate-400">
+                          {item.category || "Uncategorised"}
+                          {" · "}
+                          {getMediaType(item.file)}
+                          {" · "}
+                          {(item.file.size / (1024 * 1024)).toFixed(2)} MB
+                        </p>
+                      </div>
+
+                      <span
+                        className={`text-xs font-semibold ${
+                          item.status === "uploaded"
+                            ? "text-emerald-400"
+                            : item.status === "failed"
+                              ? "text-red-400"
+                              : item.status === "skipped"
+                                ? "text-yellow-400"
+                                : item.status === "uploading"
+                                  ? "text-blue-400"
+                                  : "text-slate-400"
+                        }`}
+                      >
+                        {item.status.toUpperCase()}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className="h-full rounded-full bg-emerald-500 transition-all"
+                        style={{
+                          width: `${item.progress}%`,
+                        }}
+                      />
+                    </div>
+
+                    <p className="mt-2 break-words text-xs text-slate-500">
+                      {item.message}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </>
+        )}
+      </div>
+    </main>
+  );
+}
