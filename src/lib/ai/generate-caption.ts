@@ -156,34 +156,41 @@ async function uploadVideoToGemini(
   const uri = result.file?.uri;
 
   if (!name || !uri) {
+    // Gemini may have created a file even if its response was incomplete.
+    if (name) await deleteGeminiFile(apiKey, name);
     throw new Error("Gemini returned an invalid video file response.");
   }
 
-  for (let attempt = 0; attempt < 30; attempt++) {
-    const statusResponse = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/${name}?key=${apiKey}`,
-    );
+  try {
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const statusResponse = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/${name}?key=${apiKey}`,
+      );
 
-    if (!statusResponse.ok) {
-      const error = await statusResponse.text();
-      throw new Error("Gemini video processing status could not be checked.");
+      if (!statusResponse.ok) {
+        throw new Error("Gemini video processing status could not be checked.");
+      }
+
+      const statusResult = await statusResponse.json();
+      const state = statusResult.state;
+
+      if (state === "ACTIVE") {
+        return { name, uri };
+      }
+
+      if (state === "FAILED") {
+        throw new Error("Gemini could not process the uploaded video.");
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 2000));
     }
 
-    const statusResult = await statusResponse.json();
-    const state = statusResult.state;
-
-    if (state === "ACTIVE") {
-      return { name, uri };
-    }
-
-    if (state === "FAILED") {
-      throw new Error("Gemini could not process the uploaded video.");
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    throw new Error("Gemini video processing timed out.");
+  } catch (error) {
+    // The caller cannot clean up until this function returns the file name.
+    await deleteGeminiFile(apiKey, name);
+    throw error;
   }
-
-  throw new Error("Gemini video processing timed out.");
 }
 
 async function deleteGeminiFile(
