@@ -41,7 +41,8 @@ export default function UsersPage() {
   }, []);
 
   useEffect(() => {
-    void loadUsers();
+    const task = Promise.resolve().then(() => loadUsers());
+    void task;
   }, [loadUsers]);
 
   async function changeRole(userId: string, nextRole: "admin" | "editor") {
