@@ -139,9 +139,19 @@ export async function POST(request: Request) {
 
     if (roleError) {
       console.error("Workspace invitation role assignment failed:", roleError);
+
+      // Roll back the newly created Auth account so an unassigned invite
+      // cannot become a stranded account that blocks a future invitation.
+      const { error: rollbackError } = await admin.auth.admin.deleteUser(invitation.user.id);
+      if (rollbackError) {
+        console.error("Workspace invitation rollback failed:", rollbackError);
+      }
+
       return NextResponse.json(
         {
-          error: "The invitation was created, but workspace access could not be assigned. Contact the owner before the invitee signs in.",
+          error: rollbackError
+            ? "The invitation could not be fully completed. Contact the workspace owner before trying again."
+            : "The invitation could not be completed. Please try again.",
         },
         { status: 500 },
       );
