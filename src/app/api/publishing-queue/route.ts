@@ -1,0 +1,98 @@
+import { NextResponse } from "next/server";
+
+import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { userHasPermission } from "@/lib/auth/permissions";
+
+export async function GET() {
+  try {
+    const authClient = await createClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await authClient.auth.getUser();
+
+    if (authError || !user) {
+      return NextResponse.json(
+        { error: "Please sign in again." },
+        { status: 401 },
+        );
+    }
+
+    const canViewDashboard = await userHasPermission(
+      authClient,
+      user.id,
+      "view_dashboard",
+    );
+
+    if (!canViewDashboard) {
+      return NextResponse.json(
+        { error: "You do not have permission to view this workspace." },
+        { status: 403 },
+      );
+    }
+
+    // Queue table access is intentionally restricted to service_role.
+    // Always scope this privileged read to the authenticated user's ID.
+    const admin = createAdminClient();
+    const { data: queueRows, error: queueError } = await admin
+      .from("publishing_queue")
+      .select("id, content_id, scheduled_at, status, attempts, created_at")
+      .eq("user_id", user.id)
+      .order("scheduled_at", { ascending: true })
+      .limit(100);
+
+    if (queueError) {
+      console.error("Publishing queue GET query failed:", queueError);
+      return NextResponse.json(
+        { error: "Could not load your publishing queue." },
+        { status: 500 },
+      );
+    }
+
+    const contentIds = [...new Set((queueRows ?? []).map((item) => item.content_id))];
+    const contentById = new Map<string, { title: string; media_type: string }>();
+
+    if (contentIds.length > 0) {
+      const { data: contentRows, error: contentError } = await admin
+        .from("content")
+        .select("id, title, media_type")
+        .eq("user_id", user.id)
+        .in("id", contentIds);
+
+      if (contentError) {
+        console.error("Publishing queue content lookup failed:", contentError);
+        return NextResponse.json(
+          { error: "Could not load your publishing queue." },
+          { status: 500 },
+        );
+      }
+
+      for (const item of contentRows ?? []) {
+        contentById.set(item.id, {
+          title: item.title,
+          media_type: item.media_type,
+        });
+      }
+    }
+
+    return NextResponse.json({
+      items: (queueRows ?? []).map((item) => ({
+        id: item.id,
+        contentId: item.content_id,
+        title: contentById.get(item.content_id)?.title ?? "Content unavailable",
+        mediaType: contentById.get(item.content_id)?.media_type ?? "unknown",
+        scheduledAt: item.scheduled_at,
+        status: item.status,
+        attempts: item.attempts,
+        createdAt: item.created_at,
+      })),
+    });
+  } catch (error) {
+    console.error("Publishing queue GET error:", error);
+    return NextResponse.json(
+      { error: "Could not load your publishing queue." },
+      { status: 500 },
+    );
+  }
+}
