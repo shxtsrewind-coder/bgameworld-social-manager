@@ -49,10 +49,11 @@ export async function GET() {
 
     const roleByUserId = new Map((roleResult.data ?? []).map((item) => [item.user_id, item.role]));
     const users = allAuthUsers
+      .filter((item) => roleByUserId.has(item.id))
       .map((item) => ({
         id: item.id,
         email: item.email ?? "",
-        role: roleByUserId.get(item.id) ?? null,
+        role: roleByUserId.get(item.id),
         createdAt: item.created_at,
         lastSignInAt: item.last_sign_in_at,
         emailConfirmed: Boolean(item.email_confirmed_at),
@@ -113,7 +114,7 @@ export async function POST(request: Request) {
       const [{ data: targetResult, error: targetError }, { data: existingRole, error: roleLookupError }] =
         await Promise.all([
           admin.auth.admin.getUserById(targetUserId),
-          admin.from("user_roles").select("user_id").eq("user_id", targetUserId).maybeSingle(),
+          admin.from("user_roles").select("role").eq("user_id", targetUserId).maybeSingle(),
         ]);
 
       if (targetError || !targetResult.user) {
@@ -124,14 +125,14 @@ export async function POST(request: Request) {
         console.error("Workspace restoration role lookup failed:", roleLookupError);
         return NextResponse.json({ error: "Could not verify existing workspace access." }, { status: 500 });
       }
-      if (existingRole) {
-        return NextResponse.json({ error: "This account already has workspace access." }, { status: 409 });
+      if (!existingRole || existingRole.role !== "revoked") {
+        return NextResponse.json({ error: "This account is not marked as revoked." }, { status: 409 });
       }
 
-      const { error: restoreError } = await admin.from("user_roles").insert({
-        user_id: targetUserId,
-        role: restoreRole,
-      });
+      const { error: restoreError } = await admin.from("user_roles")
+        .update({ role: restoreRole, updated_at: new Date().toISOString() })
+        .eq("user_id", targetUserId)
+        .eq("role", "revoked");
       if (restoreError) {
         console.error("Workspace account restoration failed:", restoreError);
         return NextResponse.json({ error: "Could not restore workspace access." }, { status: 500 });
@@ -358,7 +359,7 @@ export async function DELETE(request: Request) {
 
     const { error: deleteError } = await admin
       .from("user_roles")
-      .delete()
+      .update({ role: "revoked", updated_at: new Date().toISOString() })
       .eq("user_id", targetUserId)
       .neq("role", "owner");
 
