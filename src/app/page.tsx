@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import LogoutButton from "@/components/logout-button";
+import Link from "next/link";
 
 type Category = {
   id: string;
@@ -893,6 +894,14 @@ const totalDailyPosts = categories.reduce((total, category) => {
               <span className="hidden text-sm text-slate-400 sm:block">
                 WAT · Africa/Lagos
               </span>
+              {applicationRole === "owner" && (
+                <Link
+                  href="/users"
+                  className="rounded-xl border border-slate-700 px-3 py-2 text-sm text-slate-300 transition hover:border-blue-500 hover:text-white"
+                >
+                  Manage users
+                </Link>
+              )}
               <LogoutButton />
             </div>
           </header>
