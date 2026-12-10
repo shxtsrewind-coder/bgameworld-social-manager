@@ -133,8 +133,11 @@ async function markFailed(
     return false;
   }
 
+  // Publishing history is readable by the owning user. Keep provider and
+  // database diagnostics in server logs / internal queue state only.
   await recordHistory(supabase, item, "failed", {
-    errorMessage: message,
+    errorMessage:
+      "Facebook could not publish this post. Check the Page connection and content, then try again if the post is not already visible.",
   });
 
   return true;
