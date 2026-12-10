@@ -546,6 +546,12 @@ export async function generateDailyQueueForUser({
         alreadyQueued.add(content.id);
         result.queued++;
       } catch (error) {
+        // Losing the lease is fatal for this worker; do not continue trying
+        // to queue items after another run may have taken ownership.
+        if (leaseLost) {
+          throw error;
+        }
+
         const message =
           error instanceof Error
             ? error.message
