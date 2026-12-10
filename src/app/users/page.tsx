@@ -6,7 +6,7 @@ import Link from "next/link";
 type WorkspaceUser = {
   id: string;
   email: string;
-  role: "owner" | "admin" | "editor" | null;
+  role: "owner" | "admin" | "editor" | "revoked";
   createdAt: string;
   lastSignInAt: string | null;
   emailConfirmed: boolean;
@@ -189,7 +189,7 @@ export default function UsersPage() {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {member.role ? (
+                    {member.role !== "revoked" ? (
                       <>
                         <span className={`rounded-full px-3 py-1 text-xs font-medium capitalize ${member.role === "owner" ? "bg-amber-500/10 text-amber-300" : member.role === "admin" ? "bg-blue-500/10 text-blue-300" : "bg-slate-700 text-slate-300"}`}>{member.role}</span>
                         {member.role !== "owner" && (
