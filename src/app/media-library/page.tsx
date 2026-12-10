@@ -86,55 +86,36 @@ function getCategoryName(file: File): string | null {
   return null;
 }
 
-function getMediaType(file: File): "image" | "video" {
-  if (file.type.startsWith("image/")) {
-    return "image";
-  }
+const contentTypesByExtension: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".mov": "video/quicktime",
+  ".m4v": "video/x-m4v",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".heic": "image/heic",
+  ".avif": "image/avif",
+};
 
+function getFileExtension(file: File): string {
   const name = file.name.toLowerCase();
+  return allowedExtensions.find((extension) =>
+    name.endsWith(extension)
+  ) || "";
+}
 
-  if (
-    [
-      ".jpg",
-      ".jpeg",
-      ".png",
-      ".webp",
-      ".gif",
-      ".heic",
-      ".avif",
-    ].some((ext) => name.endsWith(ext))
-  ) {
-    return "image";
-  }
-
-  return "video";
+function getMediaType(file: File): "image" | "video" {
+  const contentType = contentTypesByExtension[getFileExtension(file)];
+  return contentType.startsWith("image/") ? "image" : "video";
 }
 
 function getContentType(file: File): string {
-  if (file.type) return file.type;
-
-  const name = file.name.toLowerCase();
-
-  const types: Record<string, string> = {
-    ".mp4": "video/mp4",
-    ".mov": "video/quicktime",
-    ".m4v": "video/x-m4v",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".png": "image/png",
-    ".webp": "image/webp",
-    ".gif": "image/gif",
-    ".heic": "image/heic",
-    ".avif": "image/avif",
-  };
-
-  const extension = allowedExtensions.find((ext) =>
-    name.endsWith(ext)
-  );
-
-  return extension
-    ? types[extension]
-    : "application/octet-stream";
+  // Use the allowlisted extension, not the browser-provided MIME type.
+  // File.type is client-controlled and can disagree with the filename.
+  return contentTypesByExtension[getFileExtension(file)] ||
+    "application/octet-stream";
 }
 
 function safePath(value: string): string {
