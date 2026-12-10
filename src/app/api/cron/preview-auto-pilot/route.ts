@@ -212,9 +212,21 @@ export async function GET(request: Request) {
         : { data: [], error: null };
 
     if (categoriesError) {
-      console.error("Auto-Pilot preview category lookup failed:", categoriesError);
+      console.error("Auto-Pilot preview category lookup failed:", {
+        code: categoriesError.code,
+        message: categoriesError.message,
+        details: categoriesError.details,
+        hint: categoriesError.hint,
+      });
       return NextResponse.json(
-        { success: false, error: "Could not load content category names." },
+        {
+          success: false,
+          error: "Could not load content category names.",
+          diagnostic: {
+            code: categoriesError.code || null,
+            message: categoriesError.message || "Unknown database error",
+          },
+        },
         { status: 500 },
       );
     }
