@@ -71,7 +71,7 @@ export function hasPermission(
 }
 
 export async function userHasPermission(
-  supabase: any,
+  supabase: SupabaseClient,
   userId: string,
   permission: ApplicationPermission
 ): Promise<boolean> {
