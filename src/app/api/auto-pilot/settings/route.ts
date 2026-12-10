@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
-
 export async function GET() {
   try {
     const supabase = await createClient();
@@ -81,12 +80,32 @@ export async function PUT(request: Request) {
       );
     }
 
-    const body = await request.json();
+    let body: unknown;
 
-    const { enabled, postingStartTime, postingEndTime, categorySettings } =
-      body;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Request body must be valid JSON." },
+        { status: 400 }
+      );
+    }
 
-    const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json(
+        { error: "Please check your Auto-Pilot settings." },
+        { status: 400 }
+      );
+    }
+
+    const {
+      enabled,
+      postingStartTime,
+      postingEndTime,
+      categorySettings,
+    } = body as Record<string, unknown>;
+
+    const timePattern = /^([01]\\d|2[0-3]):[0-5]\\d$/;
 
     if (
       typeof enabled !== "boolean" ||
@@ -103,67 +122,57 @@ export async function PUT(request: Request) {
       );
     }
 
-    const { data: categories, error: categoryError } = await supabase
-      .from("content_categories")
-      .select("id");
+    const normalizedCategorySettings: Array<{
+      category_id: string;
+      posts_per_day: number;
+      enabled: boolean;
+    }> = [];
 
-    if (categoryError) throw categoryError;
-
-    const validCategoryIds = new Set(
-      (categories ?? []).map((category) => category.id)
-    );
+    const seenCategoryIds = new Set<string>();
 
     for (const item of categorySettings) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        return NextResponse.json(
+          { error: "One or more category settings are invalid." },
+          { status: 400 }
+        );
+      }
+
+      const category = item as Record<string, unknown>;
+
       if (
-        typeof item.categoryId !== "string" ||
-        !validCategoryIds.has(item.categoryId) ||
-        !Number.isInteger(item.postsPerDay) ||
-        item.postsPerDay < 0 ||
-        item.postsPerDay > 50 ||
-        typeof item.enabled !== "boolean"
+        typeof category.categoryId !== "string" ||
+        seenCategoryIds.has(category.categoryId) ||
+        !Number.isInteger(category.postsPerDay) ||
+        (category.postsPerDay as number) < 0 ||
+        (category.postsPerDay as number) > 50 ||
+        typeof category.enabled !== "boolean"
       ) {
         return NextResponse.json(
           { error: "One or more category settings are invalid." },
           { status: 400 }
         );
       }
+
+      seenCategoryIds.add(category.categoryId);
+      normalizedCategorySettings.push({
+        category_id: category.categoryId,
+        posts_per_day: category.postsPerDay as number,
+        enabled: category.enabled,
+      });
     }
 
-    const { error: settingsError } = await supabase
-      .from("auto_pilot_settings")
-      .upsert(
-        {
-          user_id: user.id,
-          enabled,
-          timezone: "Africa/Lagos",
-          posting_start_time: postingStartTime,
-          posting_end_time: postingEndTime,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id" }
-      );
+    const { error: saveError } = await supabase.rpc(
+      "save_auto_pilot_settings",
+      {
+        p_enabled: enabled,
+        p_posting_start_time: postingStartTime,
+        p_posting_end_time: postingEndTime,
+        p_category_settings: normalizedCategorySettings,
+      }
+    );
 
-    if (settingsError) throw settingsError;
-
-    const rows = categorySettings.map((item: {
-      categoryId: string;
-      postsPerDay: number;
-      enabled: boolean;
-    }) => ({
-      user_id: user.id,
-      category_id: item.categoryId,
-      posts_per_day: item.postsPerDay,
-      enabled: item.enabled,
-      updated_at: new Date().toISOString(),
-    }));
-
-    if (rows.length > 0) {
-      const { error: categorySettingsError } = await supabase
-        .from("auto_pilot_category_settings")
-        .upsert(rows, { onConflict: "user_id,category_id" });
-
-      if (categorySettingsError) throw categorySettingsError;
-    }
+    if (saveError) throw saveError;
 
     return NextResponse.json({
       success: true,
