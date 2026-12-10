@@ -60,10 +60,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        error:
-          error instanceof Error
-            ? error.message
-            : "Unknown publishing worker error.",
+        error: "Could not start the publishing worker.",
       },
       { status: 500 },
     );
