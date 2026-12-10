@@ -6,7 +6,7 @@ import Link from "next/link";
 type WorkspaceUser = {
   id: string;
   email: string;
-  role: "owner" | "admin" | "editor";
+  role: "owner" | "admin" | "editor" | null;
   createdAt: string;
   lastSignInAt: string | null;
   emailConfirmed: boolean;
@@ -60,6 +60,25 @@ export default function UsersPage() {
       await loadUsers();
     } catch (actionError) {
       setError(actionError instanceof Error ? actionError.message : "Could not update role.");
+    }
+  }
+
+  async function restoreAccess(member: WorkspaceUser, restoreRole: "admin" | "editor") {
+    setError("");
+    setMessage("");
+    try {
+      const response = await fetch("/api/users/invite", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: member.id, role: restoreRole }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not restore access.");
+      setMessage(result.message || "Workspace access restored.");
+      await loadUsers();
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : "Could not restore access.");
     }
   }
 
@@ -170,24 +189,51 @@ export default function UsersPage() {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className={`rounded-full px-3 py-1 text-xs font-medium capitalize ${member.role === "owner" ? "bg-amber-500/10 text-amber-300" : member.role === "admin" ? "bg-blue-500/10 text-blue-300" : "bg-slate-700 text-slate-300"}`}>{member.role}</span>
-                    {member.role !== "owner" && (
+                    {member.role ? (
                       <>
+                        <span className={`rounded-full px-3 py-1 text-xs font-medium capitalize ${member.role === "owner" ? "bg-amber-500/10 text-amber-300" : member.role === "admin" ? "bg-blue-500/10 text-blue-300" : "bg-slate-700 text-slate-300"}`}>{member.role}</span>
+                        {member.role !== "owner" && (
+                          <>
+                            <select
+                              aria-label={`Change role for ${member.email}`}
+                              value={member.role}
+                              onChange={(event) => void changeRole(member.id, event.target.value as "admin" | "editor")}
+                              className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs"
+                            >
+                              <option value="editor">Editor</option>
+                              <option value="admin">Admin</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => void revokeAccess(member)}
+                              className="rounded-lg border border-red-900 px-3 py-2 text-xs text-red-300 hover:bg-red-950/50"
+                            >
+                              Revoke access
+                            </button>
+                          </>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span className="rounded-full bg-red-500/10 px-3 py-1 text-xs font-medium text-red-300">Access revoked</span>
                         <select
-                          aria-label={`Change role for ${member.email}`}
-                          value={member.role}
-                          onChange={(event) => void changeRole(member.id, event.target.value as "admin" | "editor")}
+                          id={`restore-role-${member.id}`}
+                          aria-label={`Role to restore for ${member.email}`}
+                          defaultValue="editor"
                           className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs"
                         >
-                          <option value="editor">Editor</option>
-                          <option value="admin">Admin</option>
+                          <option value="editor">Restore as Editor</option>
+                          <option value="admin">Restore as Admin</option>
                         </select>
                         <button
                           type="button"
-                          onClick={() => void revokeAccess(member)}
-                          className="rounded-lg border border-red-900 px-3 py-2 text-xs text-red-300 hover:bg-red-950/50"
+                          onClick={() => {
+                            const select = document.getElementById(`restore-role-${member.id}`) as HTMLSelectElement | null;
+                            if (select) void restoreAccess(member, select.value as "admin" | "editor");
+                          }}
+                          className="rounded-lg border border-emerald-900 px-3 py-2 text-xs text-emerald-300 hover:bg-emerald-950/50"
                         >
-                          Revoke access
+                          Restore access
                         </button>
                       </>
                     )}
