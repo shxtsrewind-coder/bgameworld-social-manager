@@ -39,6 +39,7 @@ export async function GET() {
       .from("publishing_queue")
       .select("id, content_id, scheduled_at, status, attempts, created_at")
       .eq("user_id", user.id)
+      .in("status", ["scheduled", "processing", "failed"])
       .order("scheduled_at", { ascending: true })
       .limit(100);
 
