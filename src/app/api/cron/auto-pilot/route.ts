@@ -77,10 +77,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        error:
-          error instanceof Error
-            ? error.message
-            : "Unknown scheduler error.",
+        error: "Could not start the Auto-Pilot scheduler.",
       },
       { status: 500 },
     );
