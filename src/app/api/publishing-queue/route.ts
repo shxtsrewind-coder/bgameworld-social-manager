@@ -97,3 +97,78 @@ export async function GET() {
     );
   }
 }
+
+export async function PATCH(request: Request) {
+  const origin = request.headers.get("origin");
+  const requestUrl = new URL(request.url);
+
+  if (!origin || origin !== requestUrl.origin) {
+    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
+  }
+
+  if (!request.headers.get("content-type")?.includes("application/json")) {
+    return NextResponse.json({ error: "Unsupported request format." }, { status: 415 });
+  }
+
+  try {
+    const authClient = await createClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await authClient.auth.getUser();
+
+    if (authError || !user) {
+      return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
+    }
+
+    const canManageContent = await userHasPermission(
+      authClient,
+      user.id,
+      "manage_content",
+    );
+
+    if (!canManageContent) {
+      return NextResponse.json({ error: "You do not have permission to manage content." }, { status: 403 });
+    }
+
+    const body = await request.json().catch(() => null);
+    if (
+      !body ||
+      typeof body !== "object" ||
+      typeof body.queueId !== "string" ||
+      body.action !== "cancel"
+    ) {
+      return NextResponse.json({ error: "A valid queue item and action are required." }, { status: 400 });
+    }
+
+    const admin = createAdminClient();
+    const { data, error } = await admin
+      .from("publishing_queue")
+      .update({
+        status: "cancelled",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", body.queueId)
+      .eq("user_id", user.id)
+      .in("status", ["scheduled", "failed"])
+      .select("id")
+      .maybeSingle();
+
+    if (error) {
+      console.error("Publishing queue cancellation failed:", error);
+      return NextResponse.json({ error: "Could not cancel this queue item." }, { status: 500 });
+    }
+
+    if (!data) {
+      return NextResponse.json(
+        { error: "This item is already processing, published, cancelled, or unavailable." },
+        { status: 409 },
+      );
+    }
+
+    return NextResponse.json({ success: true, message: "Queue item cancelled." });
+  } catch (error) {
+    console.error("Publishing queue cancellation error:", error);
+    return NextResponse.json({ error: "Could not cancel this queue item." }, { status: 500 });
+  }
+}
