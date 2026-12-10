@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 
 const FACEBOOK_PAGE_ID = "1486405157887685";
 
-export async function GET() {
+export async function POST() {
   await connection();
 
   try {
