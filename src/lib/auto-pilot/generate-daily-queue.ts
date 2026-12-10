@@ -368,21 +368,29 @@ export async function generateDailyQueueForUser({
     if (heartbeatPromise) return heartbeatPromise;
 
     heartbeatPromise = (async () => {
-      const { data, error } = await supabase.rpc(
-        "heartbeat_auto_pilot_generation_lock",
-        {
-          p_user_id: userId,
-          p_generation_date: generationDate,
-          p_lease_token: leaseToken,
-          p_lock_minutes: GENERATION_LOCK_MINUTES,
-        },
-      );
+      try {
+        const { data, error } = await supabase.rpc(
+          "heartbeat_auto_pilot_generation_lock",
+          {
+            p_user_id: userId,
+            p_generation_date: generationDate,
+            p_lease_token: leaseToken,
+            p_lock_minutes: GENERATION_LOCK_MINUTES,
+          },
+        );
 
-      if (error || data !== true) {
+        if (error || data !== true) {
+          leaseLost = true;
+          console.error(
+            `Auto-Pilot generation lease was lost for ${userId}:`,
+            error?.message ?? "The heartbeat was not accepted.",
+          );
+        }
+      } catch (error) {
         leaseLost = true;
         console.error(
-          `Auto-Pilot generation lease was lost for ${userId}:`,
-          error?.message ?? "The heartbeat was not accepted.",
+          `Auto-Pilot generation heartbeat failed for ${userId}:`,
+          error instanceof Error ? error.message : "Unknown heartbeat error",
         );
       }
     })().finally(() => {
@@ -560,6 +568,9 @@ export async function generateDailyQueueForUser({
         result.errors.push(`Content ${content.id}: ${message}`);
       }
     }
+
+    // Confirm the lease is still ours even when there were no posts to insert.
+    await assertLease();
 
     if (result.errors.length > 0) {
       lockStatus = "failed";
