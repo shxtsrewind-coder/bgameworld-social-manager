@@ -68,14 +68,17 @@ export async function POST(request: Request) {
     const result = await response.json();
 
     if (!response.ok) {
+      console.error(
+        "Meta Page access verification failed:",
+        result?.error?.message || `HTTP ${response.status}`
+      );
+
       return NextResponse.json(
         {
           connected: false,
-          error:
-            result?.error?.message ||
-            "Meta could not verify Facebook Page access.",
+          error: "Meta could not verify Facebook Page access. Please try again.",
         },
-        { status: response.status }
+        { status: response.status >= 500 ? 503 : 502 }
       );
     }
 
@@ -89,13 +92,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           connected: false,
-          error: "Mr. Bean FanPage was not found.",
-          availablePages: pages.map(
-            (item: { id: string; name: string }) => ({
-              id: item.id,
-              name: item.name,
-            })
-          ),
+          error: "The configured Facebook Page is not available to this system user.",
         },
         { status: 404 }
       );
@@ -136,7 +133,6 @@ export async function POST(request: Request) {
       page: {
         id: page.id,
         name: page.name,
-        tasks: page.tasks,
       },
       socialAccountId: account.id,
     });
