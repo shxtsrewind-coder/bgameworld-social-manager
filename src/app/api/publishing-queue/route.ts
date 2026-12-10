@@ -183,7 +183,7 @@ export async function PATCH(request: Request) {
 
     const { data: queueItem, error: queueLookupError } = await admin
       .from("publishing_queue")
-      .select("id, content_id, social_account_id")
+      .select("id, content_id, social_account_id, attempts")
       .eq("id", body.queueId)
       .eq("user_id", user.id)
       .eq("status", "failed")
@@ -196,6 +196,10 @@ export async function PATCH(request: Request) {
 
     if (!queueItem) {
       return NextResponse.json({ error: "Only your failed queue items can be retried." }, { status: 409 });
+    }
+
+    if (queueItem.attempts >= 4) {
+      return NextResponse.json({ error: "This item has reached its automatic retry limit. Contact an administrator for manual review." }, { status: 409 });
     }
 
     const { data: autoPilotSettings, error: settingsError } = await admin
@@ -255,7 +259,6 @@ export async function PATCH(request: Request) {
       .update({
         status: "scheduled",
         scheduled_at: new Date().toISOString(),
-        attempts: 0,
         last_error: null,
         updated_at: new Date().toISOString(),
       })
