@@ -1,13 +1,15 @@
 
 import "server-only";
 
+import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { generateCaption } from "@/lib/ai/generate-caption";
 
 const TIMEZONE = "Africa/Lagos";
 const QUEUE_PAGE_SIZE = 1000;
 const CONTENT_LOOKUP_BATCH_SIZE = 200;
-const GENERATION_LOCK_MINUTES = 120;
+const GENERATION_LOCK_MINUTES = 5;
+const GENERATION_LOCK_HEARTBEAT_MS = 60_000;
 
 type CategorySetting = {
   category_id: string;
@@ -328,6 +330,10 @@ export async function generateDailyQueueForUser({
   const now = new Date();
   const generationDate = getLagosDateKey(now);
 
+  // Each run owns a unique lease token so an expired worker cannot
+  // renew or finish a lock that has since been reclaimed by another run.
+  const leaseToken = randomUUID();
+
   // Acquire the daily generation lock before doing queue-generation work.
   const { data: lockAcquired, error: lockError } = await supabase.rpc(
     "try_acquire_auto_pilot_generation_lock",
@@ -335,6 +341,7 @@ export async function generateDailyQueueForUser({
       p_user_id: userId,
       p_generation_date: generationDate,
       p_lock_minutes: GENERATION_LOCK_MINUTES,
+      p_lease_token: leaseToken,
     },
   );
 
@@ -354,6 +361,48 @@ export async function generateDailyQueueForUser({
   }
 
   let lockStatus: "completed" | "failed" = "completed";
+  let leaseLost = false;
+  let heartbeatPromise: Promise<void> | null = null;
+
+  const renewLock = (): Promise<void> => {
+    if (heartbeatPromise) return heartbeatPromise;
+
+    heartbeatPromise = (async () => {
+      const { data, error } = await supabase.rpc(
+        "heartbeat_auto_pilot_generation_lock",
+        {
+          p_user_id: userId,
+          p_generation_date: generationDate,
+          p_lease_token: leaseToken,
+          p_lock_minutes: GENERATION_LOCK_MINUTES,
+        },
+      );
+
+      if (error || data !== true) {
+        leaseLost = true;
+        console.error(
+          `Auto-Pilot generation lease was lost for ${userId}:`,
+          error?.message ?? "The heartbeat was not accepted.",
+        );
+      }
+    })().finally(() => {
+      heartbeatPromise = null;
+    });
+
+    return heartbeatPromise;
+  };
+
+  const assertLease = async () => {
+    await renewLock();
+
+    if (leaseLost) {
+      throw new Error("Auto-Pilot generation lease was lost; stopping this run.");
+    }
+  };
+
+  const heartbeatTimer = setInterval(() => {
+    void renewLock();
+  }, GENERATION_LOCK_HEARTBEAT_MS);
 
   try {
     const { start: dayStart, end: dayEnd } = getLagosDayBounds(now);
@@ -461,11 +510,16 @@ export async function generateDailyQueueForUser({
       const scheduledAt = sharedSlots[index];
 
       try {
+        await assertLease();
+
         const caption = await generateCaption({
           supabase,
           userId,
           contentId: content.id,
         });
+
+        // Confirm ownership again after the potentially slow AI request.
+        await assertLease();
 
         const { error: insertError } = await supabase
           .from("publishing_queue")
@@ -510,6 +564,13 @@ export async function generateDailyQueueForUser({
     lockStatus = "failed";
     throw error;
   } finally {
+    clearInterval(heartbeatTimer);
+
+    // Wait for any in-flight heartbeat before releasing this exact lease.
+    if (heartbeatPromise) {
+      await heartbeatPromise;
+    }
+
     // Always attempt to finish the lock, even if generation throws.
     const { data: lockFinished, error: finishError } = await supabase.rpc(
       "finish_auto_pilot_generation_lock",
@@ -517,6 +578,7 @@ export async function generateDailyQueueForUser({
         p_user_id: userId,
         p_generation_date: generationDate,
         p_status: lockStatus,
+        p_lease_token: leaseToken,
       },
     );
 
