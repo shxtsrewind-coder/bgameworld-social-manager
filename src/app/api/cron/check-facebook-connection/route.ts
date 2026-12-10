@@ -7,6 +7,8 @@ type GraphError = {
   error?: {
     code?: number;
     type?: string;
+    message?: string;
+    error_subcode?: number;
   };
 };
 
@@ -61,7 +63,9 @@ export async function GET(request: Request) {
           check: "page_access",
           httpStatus: accountsResponse.status,
           metaErrorCode: accountsBody.error?.code ?? null,
-          message: "Meta could not list Pages for this system-user token.",
+          metaErrorSubcode: accountsBody.error?.error_subcode ?? null,
+          metaErrorType: accountsBody.error?.type ?? null,
+          metaMessage: accountsBody.error?.message ?? "Meta returned no error description.",
         },
         { status: 502 },
       );
@@ -74,7 +78,9 @@ export async function GET(request: Request) {
           check: "permissions",
           httpStatus: permissionsResponse.status,
           metaErrorCode: permissionsBody.error?.code ?? null,
-          message: "Meta did not return the token permission list.",
+          metaErrorSubcode: permissionsBody.error?.error_subcode ?? null,
+          metaErrorType: permissionsBody.error?.type ?? null,
+          metaMessage: permissionsBody.error?.message ?? "Meta returned no error description.",
         },
         { status: 502 },
       );
