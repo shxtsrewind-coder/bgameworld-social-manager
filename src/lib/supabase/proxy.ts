@@ -41,7 +41,9 @@ export async function updateSession(request: NextRequest) {
   const isAuthenticated = !!user && !error;
   const pathname = request.nextUrl.pathname;
 
-  if (!isAuthenticated && pathname !== "/login") {
+  const isAuthCallback = pathname === "/auth/callback";
+
+  if (!isAuthenticated && pathname !== "/login" && !isAuthCallback) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
 
