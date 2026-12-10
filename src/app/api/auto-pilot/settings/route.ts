@@ -105,7 +105,7 @@ export async function PUT(request: Request) {
       categorySettings,
     } = body as Record<string, unknown>;
 
-    const timePattern = /^([01]\\d|2[0-3]):[0-5]\\d$/;
+    const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
 
     if (
       typeof enabled !== "boolean" ||
