@@ -125,7 +125,7 @@ async function uploadVideoToGemini(
 
   if (!startResponse.ok) {
     const error = await startResponse.text();
-    throw new Error(`Gemini video upload initialization failed: ${error}`);
+    throw new Error("Gemini could not initialize the video upload.");
   }
 
   const uploadUrl = startResponse.headers.get("x-goog-upload-url");
@@ -147,7 +147,7 @@ async function uploadVideoToGemini(
 
   if (!uploadResponse.ok) {
     const error = await uploadResponse.text();
-    throw new Error(`Gemini video upload failed: ${error}`);
+    throw new Error("Gemini could not complete the video upload.");
   }
 
   const result = await uploadResponse.json();
@@ -166,7 +166,7 @@ async function uploadVideoToGemini(
 
     if (!statusResponse.ok) {
       const error = await statusResponse.text();
-      throw new Error(`Could not check Gemini video status: ${error}`);
+      throw new Error("Gemini video processing status could not be checked.");
     }
 
     const statusResult = await statusResponse.json();
@@ -250,9 +250,7 @@ export async function generateCaption({
       .maybeSingle();
 
     if (categoryError) {
-      throw new Error(
-        `Could not retrieve content category: ${categoryError.message}`,
-      );
+      throw new Error("Could not retrieve the content category.");
     }
 
     categoryName = category?.name || "General";
@@ -278,7 +276,7 @@ export async function generateCaption({
 
   if (downloadError || !mediaBlob) {
     throw new Error(
-      `Could not download media: ${downloadError?.message || "Unknown error"}`,
+      "Could not download the selected media from storage.",
     );
   }
 
@@ -359,7 +357,7 @@ export async function generateCaption({
 
     if (!response.ok) {
       const error = await response.text();
-      throw new Error(`Gemini caption generation failed: ${error}`);
+      throw new Error("Gemini could not generate a caption for this media.");
     }
 
     const result = await response.json();
