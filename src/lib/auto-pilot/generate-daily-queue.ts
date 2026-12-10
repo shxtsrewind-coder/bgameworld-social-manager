@@ -511,7 +511,7 @@ export async function generateDailyQueueForUser({
     throw error;
   } finally {
     // Always attempt to finish the lock, even if generation throws.
-    const { error: finishError } = await supabase.rpc(
+    const { data: lockFinished, error: finishError } = await supabase.rpc(
       "finish_auto_pilot_generation_lock",
       {
         p_user_id: userId,
@@ -520,10 +520,10 @@ export async function generateDailyQueueForUser({
       },
     );
 
-    if (finishError) {
+    if (finishError || lockFinished !== true) {
       console.error(
-        `Could not finish Auto-Pilot generation lock for ${userId}:`,
-        finishError.message,
+        `Could not confirm completion of Auto-Pilot generation lock for ${userId}:`,
+        finishError?.message ?? "The lock function did not confirm a successful update.",
       );
     }
   }
