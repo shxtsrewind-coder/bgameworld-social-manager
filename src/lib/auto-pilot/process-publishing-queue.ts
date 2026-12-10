@@ -214,6 +214,22 @@ export async function processPublishingQueue({
     errors: [],
   };
 
+  // Recover only stale claims that are proven not to have entered an
+  // active or completed Facebook publication state.
+  const { data: recoveredClaims, error: recoveryError } = await supabase.rpc(
+    "recover_stale_publishing_queue_claims",
+  );
+
+  if (recoveryError) {
+    throw new Error(
+      "Could not recover stale publishing queue claims: " + recoveryError.message,
+    );
+  }
+
+  if (typeof recoveredClaims === "number" && recoveredClaims > 0) {
+    console.info("Recovered safe stale publishing queue claims:", recoveredClaims);
+  }
+
   const now = new Date().toISOString();
 
   const { data: dueItems, error: fetchError } = await supabase
