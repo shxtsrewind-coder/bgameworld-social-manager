@@ -202,8 +202,27 @@ export async function GET(request: Request) {
       }
     }
 
+    const categoryIds = [...new Set(quotas.map((quota) => quota.category_id))];
+    const { data: categories, error: categoriesError } =
+      categoryIds.length > 0
+        ? await supabase
+            .from("content_categories")
+            .select("id, name")
+            .in("id", categoryIds)
+        : { data: [], error: null };
+
+    if (categoriesError) {
+      console.error("Auto-Pilot preview category lookup failed:", categoriesError);
+      return NextResponse.json(
+        { success: false, error: "Could not load content category names." },
+        { status: 500 },
+      );
+    }
+
+    const categoryNameById = new Map(
+      (categories || []).map((category) => [category.id, category.name]),
+    );
     const pending: Array<ContentItem & { categoryName: string }> = [];
-    const categoryNames = new Map<string, string>();
     const categoryPreviews: Array<{
       category: string;
       dailyQuota: number;
@@ -213,21 +232,7 @@ export async function GET(request: Request) {
     }> = [];
 
     for (const quota of quotas) {
-      const { data: category, error: nameError } = await supabase
-        .from("content_categories")
-        .select("name")
-        .eq("id", quota.category_id)
-        .maybeSingle();
-
-      if (nameError) {
-        return NextResponse.json(
-          { success: false, error: "Could not load a content category name." },
-          { status: 500 },
-        );
-      }
-
-      const categoryName = category?.name || "General";
-      categoryNames.set(quota.category_id, categoryName);
+      const categoryName = categoryNameById.get(quota.category_id) || "General";
 
       const alreadyScheduled = todayCategoryCounts.get(quota.category_id) || 0;
       const remaining = Math.min(
