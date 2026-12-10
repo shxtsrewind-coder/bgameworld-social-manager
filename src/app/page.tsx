@@ -315,7 +315,7 @@ export default function Dashboard() {
       if (!active) return;
 
       if (categoryError) {
-        setError("Could not load categories: " + categoryError.message);
+        setError("Could not load categories. Please refresh and try again.");
         setLoading(false);
         return;
       }
@@ -352,7 +352,7 @@ export default function Dashboard() {
       if (!active) return;
 
       if (contentError) {
-        setError("Could not load content: " + contentError.message);
+        setError("Could not load your content. Please refresh and try again.");
         setLoading(false);
         return;
       }
@@ -371,7 +371,7 @@ export default function Dashboard() {
 
       if (imageError) {
         setError(
-          "Could not load Media Library media: " + imageError.message
+          "Could not load your Media Library. Please refresh and try again."
         );
         setLoading(false);
         return;
@@ -518,7 +518,7 @@ export default function Dashboard() {
       .single();
 
     if (insertError) {
-      setError("Could not save draft: " + insertError.message);
+      setError("Could not save this draft. Please try again.");
       setSaving(false);
       return;
     }
@@ -657,7 +657,7 @@ export default function Dashboard() {
       .eq("id", postId);
 
     if (deleteError) {
-      setError("Could not delete content: " + deleteError.message);
+      setError("Could not delete this content. Please try again.");
       setDeletingId("");
       return;
     }
