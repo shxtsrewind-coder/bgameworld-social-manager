@@ -20,7 +20,7 @@ export default function LogoutButton() {
     setLoading(false);
 
     if (error) {
-      setError(error.message);
+      setError("Could not sign out. Please try again.");
       return;
     }
 
