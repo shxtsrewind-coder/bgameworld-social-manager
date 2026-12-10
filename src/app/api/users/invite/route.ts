@@ -6,6 +6,54 @@ import { getApplicationRole } from "@/lib/auth/permissions";
 
 const INVITABLE_ROLES = new Set(["admin", "editor"]);
 
+export async function GET() {
+  try {
+    const authClient = await createClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await authClient.auth.getUser();
+
+    if (authError || !user) {
+      return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
+    }
+
+    const role = await getApplicationRole(authClient, user.id);
+    if (role !== "owner") {
+      return NextResponse.json({ error: "Only the workspace owner can view users." }, { status: 403 });
+    }
+
+    const admin = createAdminClient();
+    const [{ data: userList, error: usersError }, { data: roleRows, error: rolesError }] =
+      await Promise.all([
+        admin.auth.admin.listUsers({ page: 1, perPage: 100 }),
+        admin.from("user_roles").select("user_id, role"),
+      ]);
+
+    if (usersError || rolesError) {
+      console.error("Workspace user listing failed:", usersError || rolesError);
+      return NextResponse.json({ error: "Could not load workspace users." }, { status: 500 });
+    }
+
+    const roleByUserId = new Map((roleRows ?? []).map((item) => [item.user_id, item.role]));
+    const users = (userList?.users ?? [])
+      .filter((item) => roleByUserId.has(item.id))
+      .map((item) => ({
+        id: item.id,
+        email: item.email ?? "",
+        role: roleByUserId.get(item.id),
+        createdAt: item.created_at,
+        lastSignInAt: item.last_sign_in_at,
+        emailConfirmed: Boolean(item.email_confirmed_at),
+      }));
+
+    return NextResponse.json({ users });
+  } catch (error) {
+    console.error("Workspace user listing endpoint failed:", error);
+    return NextResponse.json({ error: "Could not load workspace users." }, { status: 500 });
+  }
+}
+
 export async function POST(request: Request) {
   const origin = request.headers.get("origin");
   const requestUrl = new URL(request.url);
