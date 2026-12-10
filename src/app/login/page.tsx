@@ -27,7 +27,7 @@ export default function LoginPage() {
     setLoading(false);
 
     if (error) {
-      setError(error.message);
+      setError("Sign-in failed. Check your email and password, then try again.");
       return;
     }
 
