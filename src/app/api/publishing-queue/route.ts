@@ -279,7 +279,7 @@ export async function PATCH(request: Request) {
 
     return NextResponse.json({ success: true, message: "Queue item safely scheduled for retry." });
   } catch (error) {
-    console.error("Publishing queue cancellation error:", error);
-    return NextResponse.json({ error: "Could not cancel this queue item." }, { status: 500 });
+    console.error("Publishing queue action error:", error);
+    return NextResponse.json({ error: "Could not complete this publishing queue action." }, { status: 500 });
   }
 }
