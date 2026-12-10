@@ -1,5 +1,6 @@
 import { NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { userHasPermission } from "@/lib/auth/permissions";
 
 const FACEBOOK_PAGE_ID = "1486405157887685";
 
@@ -35,6 +36,22 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { connected: false, error: "Please log in first." },
         { status: 401 }
+      );
+    }
+
+    const canManageFacebook = await userHasPermission(
+      supabase,
+      user.id,
+      "manage_facebook_connection"
+    );
+
+    if (!canManageFacebook) {
+      return NextResponse.json(
+        {
+          connected: false,
+          error: "You do not have permission to manage the Facebook connection.",
+        },
+        { status: 403 }
       );
     }
 
