@@ -197,7 +197,8 @@ export async function PATCH(request: Request) {
   }
 
   const owner = await requireOwner(request);
-  if (owner.response || !owner.user) return owner.response;
+  if (owner.response) return owner.response;
+  if (!owner.user) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
 
   const body = await readManagementBody(request);
   const targetUserId = body && typeof body === "object" ? body.userId : null;
