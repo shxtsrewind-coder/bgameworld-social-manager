@@ -49,11 +49,10 @@ export async function GET() {
 
     const roleByUserId = new Map((roleResult.data ?? []).map((item) => [item.user_id, item.role]));
     const users = allAuthUsers
-      .filter((item) => roleByUserId.has(item.id))
       .map((item) => ({
         id: item.id,
         email: item.email ?? "",
-        role: roleByUserId.get(item.id),
+        role: roleByUserId.get(item.id) ?? null,
         createdAt: item.created_at,
         lastSignInAt: item.last_sign_in_at,
         emailConfirmed: Boolean(item.email_confirmed_at),
@@ -98,6 +97,49 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json().catch(() => null);
+
+    // Restore a previously revoked account without creating a duplicate Auth user.
+    if (body && typeof body === "object" && typeof body.userId === "string") {
+      const targetUserId = body.userId;
+      const restoreRole = body.role;
+      if (
+        !hasValidUserId(targetUserId) ||
+        !INVITABLE_ROLES.has(String(restoreRole))
+      ) {
+        return NextResponse.json({ error: "Choose a valid user and role." }, { status: 400 });
+      }
+
+      const admin = createAdminClient();
+      const [{ data: targetResult, error: targetError }, { data: existingRole, error: roleLookupError }] =
+        await Promise.all([
+          admin.auth.admin.getUserById(targetUserId),
+          admin.from("user_roles").select("user_id").eq("user_id", targetUserId).maybeSingle(),
+        ]);
+
+      if (targetError || !targetResult.user) {
+        console.error("Workspace account restoration lookup failed:", targetError);
+        return NextResponse.json({ error: "Could not find that account." }, { status: 404 });
+      }
+      if (roleLookupError) {
+        console.error("Workspace restoration role lookup failed:", roleLookupError);
+        return NextResponse.json({ error: "Could not verify existing workspace access." }, { status: 500 });
+      }
+      if (existingRole) {
+        return NextResponse.json({ error: "This account already has workspace access." }, { status: 409 });
+      }
+
+      const { error: restoreError } = await admin.from("user_roles").insert({
+        user_id: targetUserId,
+        role: restoreRole,
+      });
+      if (restoreError) {
+        console.error("Workspace account restoration failed:", restoreError);
+        return NextResponse.json({ error: "Could not restore workspace access." }, { status: 500 });
+      }
+
+      return NextResponse.json({ success: true, message: "Workspace access restored." });
+    }
+
     const email =
       body && typeof body === "object" && typeof body.email === "string"
         ? body.email.trim().toLowerCase()
