@@ -648,6 +648,46 @@ export default function Dashboard() {
     }
   }
 
+  async function retryQueueItem(queueId: string) {
+    const confirmed = window.confirm(
+      "Retry this failed post? It will be placed back in the publishing queue.",
+    );
+    if (!confirmed) return;
+
+    setQueueActionId(queueId);
+    setError("");
+    setSuccess("");
+
+    try {
+      const response = await fetch("/api/publishing-queue", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ queueId, action: "retry" }),
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        setError(result.error || "Could not retry this queue item.");
+        return;
+      }
+
+      setQueueEntries((current) =>
+        current.map((item) =>
+          item.id === queueId
+            ? { ...item, status: "scheduled", scheduledAt: new Date().toISOString() }
+            : item,
+        ),
+      );
+      setSuccess("Queue item safely scheduled for retry.");
+    } catch (error) {
+      console.error("Queue retry request failed:", error);
+      setError("Could not retry this queue item. Please try again.");
+    } finally {
+      setQueueActionId("");
+    }
+  }
+
   // Publish a saved image or video draft to Facebook.
   async function publishPost(postId: string) {
     const post = posts.find((item) => item.id === postId);
@@ -1432,13 +1472,23 @@ const totalDailyPosts = categories.reduce((total, category) => {
                               </div>
                               <div className="flex items-center gap-2">
                                 <span className="rounded-full bg-white/5 px-3 py-1 text-xs capitalize text-slate-300">{status}</span>
+                                {isAdmin && entry.status === "failed" && (
+                                  <button
+                                    onClick={() => retryQueueItem(entry.id)}
+                                    disabled={queueActionId === entry.id || !autoPilotEnabled}
+                                    title={!autoPilotEnabled ? "Turn on Auto-Pilot before retrying" : "Retry this failed post"}
+                                    className="rounded-lg border border-blue-500/30 px-3 py-1.5 text-xs text-blue-300 hover:bg-blue-500/10 disabled:opacity-50"
+                                  >
+                                    {queueActionId === entry.id ? "Retrying..." : "Retry"}
+                                  </button>
+                                )}
                                 {(entry.status === "scheduled" || entry.status === "failed") && (
                                   <button
                                     onClick={() => cancelQueueItem(entry.id)}
                                     disabled={queueActionId === entry.id}
                                     className="rounded-lg border border-red-500/30 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-50"
                                   >
-                                    {queueActionId === entry.id ? "Cancelling..." : "Cancel"}
+                                    {queueActionId === entry.id ? "Working..." : "Cancel"}
                                   </button>
                                 )}
                               </div>
