@@ -1,6 +1,7 @@
 
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { userHasPermission } from "@/lib/auth/permissions";
 import { generateCaption } from "@/lib/ai/generate-caption";
 
 export const maxDuration = 60;
@@ -35,6 +36,19 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { success: false, error: "You must be logged in." },
         { status: 401 },
+      );
+    }
+
+    const canGenerateCaptions = await userHasPermission(
+      supabase,
+      user.id,
+      "generate_captions"
+    );
+
+    if (!canGenerateCaptions) {
+      return NextResponse.json(
+        { success: false, error: "You do not have permission to generate captions." },
+        { status: 403 },
       );
     }
 
