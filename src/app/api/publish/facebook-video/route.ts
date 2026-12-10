@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 
 import { createClient } from "@/lib/supabase/server";
+import { userHasPermission } from "@/lib/auth/permissions";
 import {
   FacebookPublishError,
   publishFacebookContent,
@@ -39,6 +40,19 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: "Please sign in before publishing." },
         { status: 401 }
+      );
+    }
+
+    const canPublish = await userHasPermission(
+      supabase,
+      user.id,
+      "publish_content"
+    );
+
+    if (!canPublish) {
+      return NextResponse.json(
+        { error: "You do not have permission to publish content." },
+        { status: 403 }
       );
     }
 
