@@ -109,7 +109,7 @@ async function markFailed(
   item: QueueItem,
   message: string,
 ) {
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("publishing_queue")
     .update({
       status: "failed",
@@ -117,10 +117,19 @@ async function markFailed(
       updated_at: new Date().toISOString(),
     })
     .eq("id", item.id)
-    .eq("status", "processing");
+    .eq("status", "processing")
+    .select("id")
+    .maybeSingle();
 
   if (error) {
     console.error("Could not mark queue item as failed:", error);
+    return false;
+  }
+
+  if (!data) {
+    console.error(
+      `Queue item ${item.id} could not be marked failed because it is no longer processing.`,
+    );
     return false;
   }
 
@@ -159,7 +168,7 @@ async function handlePublishingFailure(
     Date.now() + delayMinutes * 60 * 1000,
   ).toISOString();
 
-  const { error: updateError } = await supabase
+  const { data: rescheduledItem, error: updateError } = await supabase
     .from("publishing_queue")
     .update({
       status: "scheduled",
@@ -168,12 +177,14 @@ async function handlePublishingFailure(
       updated_at: new Date().toISOString(),
     })
     .eq("id", item.id)
-    .eq("status", "processing");
+    .eq("status", "processing")
+    .select("id")
+    .maybeSingle();
 
-  if (updateError) {
+  if (updateError || !rescheduledItem) {
     console.error(
-      "Could not reschedule failed publication:",
-      updateError,
+      "Could not confirm rescheduling of failed publication:",
+      updateError ?? "Queue item is no longer processing.",
     );
 
     // Leave the item in processing for manual reconciliation.
@@ -355,7 +366,7 @@ export async function processPublishingQueue({
       });
 
       // Facebook has accepted the post. Never retry if queue bookkeeping fails.
-      const { error: queueUpdateError } = await supabase
+      const { data: publishedQueueItem, error: queueUpdateError } = await supabase
         .from("publishing_queue")
         .update({
           status: "published",
@@ -365,12 +376,14 @@ export async function processPublishingQueue({
           updated_at: new Date().toISOString(),
         })
         .eq("id", item.id)
-        .eq("status", "processing");
+        .eq("status", "processing")
+        .select("id")
+        .maybeSingle();
 
-      if (queueUpdateError) {
+      if (queueUpdateError || !publishedQueueItem) {
         console.error(
-          `Facebook accepted ${result.postId}, but the queue update failed:`,
-          queueUpdateError,
+          `Facebook accepted ${result.postId}, but the queue update could not be confirmed:`,
+          queueUpdateError ?? "Queue item is no longer processing.",
         );
 
         await recordHistory(supabase, item, "published", {
