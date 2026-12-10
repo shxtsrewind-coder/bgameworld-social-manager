@@ -159,6 +159,7 @@ async function getAllQueueRows(
 
 async function getContentCategoryMap(
   supabase: SupabaseClient,
+  userId: string,
   contentIds: string[],
 ): Promise<Map<string, string>> {
   const categoryMap = new Map<string, string>();
@@ -176,6 +177,7 @@ async function getContentCategoryMap(
     const { data, error } = await supabase
       .from("content")
       .select("id, category_id")
+      .eq("user_id", userId)
       .in("id", batch);
 
     if (error) {
@@ -446,6 +448,7 @@ export async function generateDailyQueueForUser({
 
     const todaysCategoryMap = await getContentCategoryMap(
       supabase,
+      userId,
       todaysContentIds,
     );
 
