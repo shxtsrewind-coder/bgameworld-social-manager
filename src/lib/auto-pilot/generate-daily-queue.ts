@@ -532,6 +532,24 @@ export async function generateDailyQueueForUser({
         // Confirm ownership again after the potentially slow AI request.
         await assertLease();
 
+        // Auto-Pilot may have been switched off while caption generation ran.
+        // Fail closed and allow a later enabled run to resume the remaining quota.
+        const { data: latestSettings, error: latestSettingsError } =
+          await supabase
+            .from("auto_pilot_settings")
+            .select("enabled")
+            .eq("user_id", userId)
+            .maybeSingle();
+
+        if (latestSettingsError) {
+          throw new Error("Could not recheck Auto-Pilot before queue insertion.");
+        }
+
+        if (!latestSettings || latestSettings.enabled !== true) {
+          lockStatus = "failed";
+          break;
+        }
+
         const { error: insertError } = await supabase
           .from("publishing_queue")
           .insert({
