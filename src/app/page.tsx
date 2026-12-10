@@ -88,6 +88,7 @@ export default function Dashboard() {
   const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>([]);
   const [publishingHistory, setPublishingHistory] = useState<PublishingHistoryRow[]>([]);
   const [queueEntries, setQueueEntries] = useState<QueueEntry[]>([]);
+  const [queueActionId, setQueueActionId] = useState("");
 
   const [showModal, setShowModal] = useState(false);
   const [title, setTitle] = useState("");
@@ -611,6 +612,40 @@ export default function Dashboard() {
     setActivePage("Content library");
     setSuccess("Your Facebook post draft has been saved.");
     setSaving(false);
+  }
+
+  async function cancelQueueItem(queueId: string) {
+    const confirmed = window.confirm(
+      "Cancel this scheduled item? It will not be sent to Facebook by the queue worker.",
+    );
+    if (!confirmed) return;
+
+    setQueueActionId(queueId);
+    setError("");
+    setSuccess("");
+
+    try {
+      const response = await fetch("/api/publishing-queue", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ queueId, action: "cancel" }),
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        setError(result.error || "Could not cancel this queue item.");
+        return;
+      }
+
+      setQueueEntries((current) => current.filter((item) => item.id !== queueId));
+      setSuccess("Queue item cancelled.");
+    } catch (error) {
+      console.error("Queue cancellation request failed:", error);
+      setError("Could not cancel this queue item. Please try again.");
+    } finally {
+      setQueueActionId("");
+    }
   }
 
   // Publish a saved image or video draft to Facebook.
@@ -1395,7 +1430,18 @@ const totalDailyPosts = categories.reduce((total, category) => {
                                 <p className="text-sm font-medium">{entry.title}</p>
                                 <p className="mt-1 text-xs text-slate-500">{entry.mediaType} · Scheduled for {new Date(entry.scheduledAt).toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short" })}</p>
                               </div>
-                              <span className="rounded-full bg-white/5 px-3 py-1 text-xs capitalize text-slate-300">{status}</span>
+                              <div className="flex items-center gap-2">
+                                <span className="rounded-full bg-white/5 px-3 py-1 text-xs capitalize text-slate-300">{status}</span>
+                                {(entry.status === "scheduled" || entry.status === "failed") && (
+                                  <button
+                                    onClick={() => cancelQueueItem(entry.id)}
+                                    disabled={queueActionId === entry.id}
+                                    className="rounded-lg border border-red-500/30 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-50"
+                                  >
+                                    {queueActionId === entry.id ? "Cancelling..." : "Cancel"}
+                                  </button>
+                                )}
+                              </div>
                             </div>
                             {entry.attempts > 0 && <p className="mt-2 text-xs text-slate-500">Publishing attempts: {entry.attempts}</p>}
                           </div>
