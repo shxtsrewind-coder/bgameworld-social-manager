@@ -99,7 +99,10 @@ export default function Dashboard() {
 
     try {
       const response = await fetch("/api/auth/facebook", {
-        method: "GET",
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
         credentials: "same-origin",
         cache: "no-store",
       });
