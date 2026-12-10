@@ -24,19 +24,31 @@ export async function GET() {
     }
 
     const admin = createAdminClient();
-    const [{ data: userList, error: usersError }, { data: roleRows, error: rolesError }] =
-      await Promise.all([
-        admin.auth.admin.listUsers({ page: 1, perPage: 100 }),
-        admin.from("user_roles").select("user_id, role"),
-      ]);
+    const [roleResult, firstPage] = await Promise.all([
+      admin.from("user_roles").select("user_id, role"),
+      admin.auth.admin.listUsers({ page: 1, perPage: 100 }),
+    ]);
 
-    if (usersError || rolesError) {
-      console.error("Workspace user listing failed:", usersError || rolesError);
+    if (roleResult.error || firstPage.error) {
+      console.error("Workspace user listing failed:", roleResult.error || firstPage.error);
       return NextResponse.json({ error: "Could not load workspace users." }, { status: 500 });
     }
 
-    const roleByUserId = new Map((roleRows ?? []).map((item) => [item.user_id, item.role]));
-    const users = (userList?.users ?? [])
+    const allAuthUsers = [...(firstPage.data?.users ?? [])];
+    let page = 2;
+    while ((firstPage.data?.users ?? []).length === 100) {
+      const nextPage = await admin.auth.admin.listUsers({ page, perPage: 100 });
+      if (nextPage.error) {
+        console.error("Workspace user pagination failed:", nextPage.error);
+        return NextResponse.json({ error: "Could not load workspace users." }, { status: 500 });
+      }
+      allAuthUsers.push(...(nextPage.data?.users ?? []));
+      if ((nextPage.data?.users ?? []).length < 100) break;
+      page += 1;
+    }
+
+    const roleByUserId = new Map((roleResult.data ?? []).map((item) => [item.user_id, item.role]));
+    const users = allAuthUsers
       .filter((item) => roleByUserId.has(item.id))
       .map((item) => ({
         id: item.id,
@@ -149,7 +161,7 @@ export async function POST(request: Request) {
 }
 
 
-async function requireOwner(request: Request) {
+async function requireOwner() {
   const authClient = await createClient();
   const {
     data: { user },
@@ -196,7 +208,7 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
   }
 
-  const owner = await requireOwner(request);
+  const owner = await requireOwner();
   if (owner.response) return owner.response;
   if (!owner.user) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
 
@@ -257,7 +269,8 @@ export async function DELETE(request: Request) {
   }
 
   const owner = await requireOwner(request);
-  if (owner.response || !owner.user) return owner.response;
+  if (owner.response) return owner.response;
+  if (!owner.user) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
 
   const body = await readManagementBody(request);
   const targetUserId = body && typeof body === "object" ? body.userId : null;
