@@ -4,6 +4,8 @@ import { getApplicationRole } from "@/lib/auth/permissions";
 import { createClient } from "@/lib/supabase/server";
 import UsersClient from "./users-client";
 
+export const instant = false;
+
 export default async function UsersPage() {
   const supabase = await createClient();
   const {
