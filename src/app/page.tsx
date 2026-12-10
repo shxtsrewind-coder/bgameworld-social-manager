@@ -40,6 +40,17 @@ type Post = {
   caption: string | null;
 };
 
+type QueueEntry = {
+  id: string;
+  contentId: string;
+  title: string;
+  mediaType: string;
+  scheduledAt: string;
+  status: string;
+  attempts: number;
+  createdAt: string;
+};
+
 type PublishingHistoryRow = {
   id: string;
   content_id: string | null;
@@ -76,6 +87,7 @@ export default function Dashboard() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>([]);
   const [publishingHistory, setPublishingHistory] = useState<PublishingHistoryRow[]>([]);
+  const [queueEntries, setQueueEntries] = useState<QueueEntry[]>([]);
 
   const [showModal, setShowModal] = useState(false);
   const [title, setTitle] = useState("");
@@ -405,6 +417,23 @@ export default function Dashboard() {
       }
 
       setPublishingHistory((historyData ?? []) as PublishingHistoryRow[]);
+
+      const queueResponse = await fetch("/api/publishing-queue", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const queueResult = await queueResponse.json();
+
+      if (!active) return;
+
+      if (!queueResponse.ok) {
+        setError(queueResult.error || "Could not load your publishing queue.");
+        setLoading(false);
+        return;
+      }
+
+      setQueueEntries((queueResult.items ?? []) as QueueEntry[]);
 
       const categoryMap = new Map(
         loadedCategories.map((category) => [
@@ -1317,76 +1346,61 @@ const totalDailyPosts = categories.reduce((total, category) => {
                   </p>
                 )}
 
-                {(activePage === "Content library" ||
-                  activePage === "Publishing queue") && (
+                {activePage === "Content library" && (
                   <div className="mt-6 space-y-3">
                     {loading ? (
-                      <p className="text-sm text-slate-400">
-                        Loading your content...
-                      </p>
+                      <p className="text-sm text-slate-400">Loading your content...</p>
                     ) : posts.length === 0 ? (
-                      <p className="text-sm text-slate-400">
-                        No content found. Click Create Facebook post to begin.
-                      </p>
+                      <p className="text-sm text-slate-400">No content found. Click Create Facebook post to begin.</p>
                     ) : (
                       posts.map((post) => (
-                        <div
-                          key={post.id}
-                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/5 bg-white/[0.03] p-4"
-                        >
+                        <div key={post.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/5 bg-white/[0.03] p-4">
                           <div className="min-w-0">
-                            <p className="text-sm font-medium">
-                              {post.title}
-                            </p>
-                            <p className="mt-1 text-xs text-slate-500">
-                              {post.category} · {post.mediaType} · {post.date}
-                            </p>
-                            {post.caption && (
-                              <p className="mt-2 max-w-xl text-xs text-slate-400">
-                                {post.caption}
-                              </p>
-                            )}
+                            <p className="text-sm font-medium">{post.title}</p>
+                            <p className="mt-1 text-xs text-slate-500">{post.category} · {post.mediaType} · {post.date}</p>
+                            {post.caption && <p className="mt-2 max-w-xl text-xs text-slate-400">{post.caption}</p>}
                           </div>
-
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-full bg-white/5 px-3 py-1 text-xs capitalize text-slate-300">
-                              {post.status}
-                            </span>
-
-                            {isAdmin && post.status === "draft" &&
-                              post.mediaPath &&
-                              post.caption?.trim() && (
-                                <button
-                                  onClick={() => publishPost(post.id)}
-                                  disabled={
-                                    publishingId === post.id ||
-                                    !facebookConnected
-                                  }
-                                  className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
-                                >
-                                  {publishingId === post.id
-                                    ? "Publishing..."
-                                    : "Publish to Facebook"}
-                                </button>
-                              )}
-
+                            <span className="rounded-full bg-white/5 px-3 py-1 text-xs capitalize text-slate-300">{post.status}</span>
+                            {isAdmin && post.status === "draft" && post.mediaPath && post.caption?.trim() && (
+                              <button onClick={() => publishPost(post.id)} disabled={publishingId === post.id || !facebookConnected} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40">
+                                {publishingId === post.id ? "Publishing..." : "Publish to Facebook"}
+                              </button>
+                            )}
                             {post.status === "draft" && (
-                              <button
-                                onClick={() => deletePost(post.id)}
-                                disabled={
-                                  deletingId === post.id ||
-                                  publishingId === post.id
-                                }
-                                className="rounded-lg px-3 py-2 text-xs text-red-400 hover:bg-red-500/10 disabled:opacity-50"
-                              >
-                                {deletingId === post.id
-                                  ? "Deleting..."
-                                  : "Delete"}
+                              <button onClick={() => deletePost(post.id)} disabled={deletingId === post.id || publishingId === post.id} className="rounded-lg px-3 py-2 text-xs text-red-400 hover:bg-red-500/10 disabled:opacity-50">
+                                {deletingId === post.id ? "Deleting..." : "Delete"}
                               </button>
                             )}
                           </div>
                         </div>
                       ))
+                    )}
+                  </div>
+                )}
+
+                {activePage === "Publishing queue" && (
+                  <div className="mt-6 space-y-3">
+                    {loading ? (
+                      <p className="text-sm text-slate-400">Loading your publishing queue...</p>
+                    ) : queueEntries.length === 0 ? (
+                      <p className="text-sm text-slate-400">You have no scheduled or pending publishing items.</p>
+                    ) : (
+                      queueEntries.map((entry) => {
+                        const status = entry.status.toLowerCase().replaceAll("_", " ");
+                        return (
+                          <div key={entry.id} className="rounded-xl border border-white/5 bg-white/[0.03] p-4">
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium">{entry.title}</p>
+                                <p className="mt-1 text-xs text-slate-500">{entry.mediaType} · Scheduled for {new Date(entry.scheduledAt).toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short" })}</p>
+                              </div>
+                              <span className="rounded-full bg-white/5 px-3 py-1 text-xs capitalize text-slate-300">{status}</span>
+                            </div>
+                            {entry.attempts > 0 && <p className="mt-2 text-xs text-slate-500">Publishing attempts: {entry.attempts}</p>}
+                          </div>
+                        );
+                      })
                     )}
                   </div>
                 )}
