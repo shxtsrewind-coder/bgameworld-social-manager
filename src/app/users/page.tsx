@@ -44,6 +44,45 @@ export default function UsersPage() {
     void loadUsers();
   }, [loadUsers]);
 
+  async function changeRole(userId: string, nextRole: "admin" | "editor") {
+    setError("");
+    setMessage("");
+    try {
+      const response = await fetch("/api/users/invite", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, role: nextRole }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not update role.");
+      setMessage(result.message || "Role updated.");
+      await loadUsers();
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : "Could not update role.");
+    }
+  }
+
+  async function revokeAccess(member: WorkspaceUser) {
+    if (!window.confirm(`Revoke workspace access for ${member.email}?`)) return;
+    setError("");
+    setMessage("");
+    try {
+      const response = await fetch("/api/users/invite", {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: member.id }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not revoke access.");
+      setMessage(result.message || "Access revoked.");
+      await loadUsers();
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : "Could not revoke access.");
+    }
+  }
+
   async function inviteUser(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSending(true);
@@ -130,7 +169,29 @@ export default function UsersPage() {
                       {member.lastSignInAt ? `Last sign-in ${new Date(member.lastSignInAt).toLocaleString("en-NG")}` : "Has not signed in"}
                     </p>
                   </div>
-                  <span className={`rounded-full px-3 py-1 text-xs font-medium capitalize ${member.role === "owner" ? "bg-amber-500/10 text-amber-300" : member.role === "admin" ? "bg-blue-500/10 text-blue-300" : "bg-slate-700 text-slate-300"}`}>{member.role}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`rounded-full px-3 py-1 text-xs font-medium capitalize ${member.role === "owner" ? "bg-amber-500/10 text-amber-300" : member.role === "admin" ? "bg-blue-500/10 text-blue-300" : "bg-slate-700 text-slate-300"}`}>{member.role}</span>
+                    {member.role !== "owner" && (
+                      <>
+                        <select
+                          aria-label={`Change role for ${member.email}`}
+                          value={member.role}
+                          onChange={(event) => void changeRole(member.id, event.target.value as "admin" | "editor")}
+                          className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs"
+                        >
+                          <option value="editor">Editor</option>
+                          <option value="admin">Admin</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => void revokeAccess(member)}
+                          className="rounded-lg border border-red-900 px-3 py-2 text-xs text-red-300 hover:bg-red-950/50"
+                        >
+                          Revoke access
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
