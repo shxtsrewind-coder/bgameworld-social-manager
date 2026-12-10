@@ -198,12 +198,19 @@ async function deleteGeminiFile(
   fileName: string,
 ): Promise<void> {
   try {
-    await fetch(
+    const response = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/${fileName}?key=${apiKey}`,
       {
         method: "DELETE",
       },
     );
+
+    if (!response.ok) {
+      console.error(
+        "Gemini temporary file cleanup failed with status:",
+        response.status,
+      );
+    }
   } catch (error) {
     console.error("Gemini temporary file cleanup failed:", error);
   }
