@@ -3,8 +3,25 @@ import { createClient } from "@/lib/supabase/server";
 
 const FACEBOOK_PAGE_ID = "1486405157887685";
 
-export async function POST() {
+export async function POST(request: Request) {
   await connection();
+
+  const origin = request.headers.get("origin");
+  const requestUrl = new URL(request.url);
+
+  if (!origin || origin !== requestUrl.origin) {
+    return NextResponse.json(
+      { connected: false, error: "Invalid request origin." },
+      { status: 403 }
+    );
+  }
+
+  if (!request.headers.get("content-type")?.includes("application/json")) {
+    return NextResponse.json(
+      { connected: false, error: "Unsupported request format." },
+      { status: 415 }
+    );
+  }
 
   try {
     const supabase = await createClient();
