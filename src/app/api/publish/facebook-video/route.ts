@@ -108,7 +108,11 @@ export async function POST(request: Request) {
     if (error instanceof FacebookPublishError) {
       return NextResponse.json(
         {
-          error: error.message,
+          error: error.uncertain
+            ? "Facebook may have received this video. Check the Page before retrying."
+            : error.retryable
+              ? "Facebook could not complete the request. Please try again."
+              : "Facebook rejected the video. Check the content and Page connection.",
           uncertain: error.uncertain,
           retryable: error.retryable,
         },
