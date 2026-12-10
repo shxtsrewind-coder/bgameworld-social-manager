@@ -1,7 +1,6 @@
-
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
@@ -11,6 +10,28 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const hash = window.location.hash;
+    const isInviteRedirect =
+      hash.includes("access_token=") && hash.includes("type=invite");
+
+    if (!isInviteRedirect) return;
+
+    const supabase = createClient();
+
+    supabase.auth.getSession().then(({ data: { session }, error }) => {
+      if (error) {
+        console.error("Unable to restore invitation session:", error.message);
+        return;
+      }
+
+      if (session) {
+        router.replace("/set-password");
+        router.refresh();
+      }
+    });
+  }, [router]);
 
   async function handleLogin(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
