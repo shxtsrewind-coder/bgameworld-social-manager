@@ -136,37 +136,145 @@ export async function PATCH(request: Request) {
       !body ||
       typeof body !== "object" ||
       typeof body.queueId !== "string" ||
-      body.action !== "cancel"
+      !["cancel", "retry"].includes(body.action)
     ) {
       return NextResponse.json({ error: "A valid queue item and action are required." }, { status: 400 });
     }
 
     const admin = createAdminClient();
-    const { data, error } = await admin
-      .from("publishing_queue")
-      .update({
-        status: "cancelled",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", body.queueId)
-      .eq("user_id", user.id)
-      .in("status", ["scheduled", "failed"])
-      .select("id")
-      .maybeSingle();
 
-    if (error) {
-      console.error("Publishing queue cancellation failed:", error);
-      return NextResponse.json({ error: "Could not cancel this queue item." }, { status: 500 });
+    if (body.action === "cancel") {
+      const { data, error } = await admin
+        .from("publishing_queue")
+        .update({
+          status: "cancelled",
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", body.queueId)
+        .eq("user_id", user.id)
+        .in("status", ["scheduled", "failed"])
+        .select("id")
+        .maybeSingle();
+
+      if (error) {
+        console.error("Publishing queue cancellation failed:", error);
+        return NextResponse.json({ error: "Could not cancel this queue item." }, { status: 500 });
+      }
+
+      if (!data) {
+        return NextResponse.json(
+          { error: "This item is already processing, published, cancelled, or unavailable." },
+          { status: 409 },
+        );
+      }
+
+      return NextResponse.json({ success: true, message: "Queue item cancelled." });
     }
 
-    if (!data) {
+    const canPublish = await userHasPermission(
+      authClient,
+      user.id,
+      "publish_content",
+    );
+
+    if (!canPublish) {
+      return NextResponse.json({ error: "You do not have permission to retry publishing." }, { status: 403 });
+    }
+
+    const { data: queueItem, error: queueLookupError } = await admin
+      .from("publishing_queue")
+      .select("id, content_id, social_account_id")
+      .eq("id", body.queueId)
+      .eq("user_id", user.id)
+      .eq("status", "failed")
+      .maybeSingle();
+
+    if (queueLookupError) {
+      console.error("Publishing queue retry lookup failed:", queueLookupError);
+      return NextResponse.json({ error: "Could not verify this queue item." }, { status: 500 });
+    }
+
+    if (!queueItem) {
+      return NextResponse.json({ error: "Only your failed queue items can be retried." }, { status: 409 });
+    }
+
+    const { data: autoPilotSettings, error: settingsError } = await admin
+      .from("auto_pilot_settings")
+      .select("enabled")
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (settingsError) {
+      console.error("Publishing queue retry settings lookup failed:", settingsError);
+      return NextResponse.json({ error: "Could not verify Auto-Pilot settings." }, { status: 500 });
+    }
+
+    if (autoPilotSettings?.enabled !== true) {
+      return NextResponse.json({ error: "Turn on Auto-Pilot before retrying a scheduled queue item." }, { status: 409 });
+    }
+
+    const { data: lock, error: lockError } = await admin
+      .from("facebook_publishing_locks")
+      .select("state")
+      .eq("user_id", user.id)
+      .eq("content_id", queueItem.content_id)
+      .maybeSingle();
+
+    if (lockError) {
+      console.error("Publishing lock verification failed:", lockError);
+      return NextResponse.json({ error: "Could not verify whether this post is safe to retry." }, { status: 500 });
+    }
+
+    if (lock) {
       return NextResponse.json(
-        { error: "This item is already processing, published, cancelled, or unavailable." },
+        { error: lock.state === "uncertain"
+          ? "Facebook's result is uncertain. Check the Page manually; this item cannot be retried safely."
+          : "This post still has an active publishing lock and cannot be retried yet." },
         { status: 409 },
       );
     }
 
-    return NextResponse.json({ success: true, message: "Queue item cancelled." });
+    const { data: content, error: contentError } = await admin
+      .from("content")
+      .select("id, status")
+      .eq("id", queueItem.content_id)
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (contentError) {
+      console.error("Publishing retry content lookup failed:", contentError);
+      return NextResponse.json({ error: "Could not verify the content for this retry." }, { status: 500 });
+    }
+
+    if (!content || content.status !== "draft") {
+      return NextResponse.json({ error: "Only unpublished draft content can be retried." }, { status: 409 });
+    }
+
+    const { data: retried, error: retryError } = await admin
+      .from("publishing_queue")
+      .update({
+        status: "scheduled",
+        scheduled_at: new Date().toISOString(),
+        attempts: 0,
+        last_error: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", queueItem.id)
+      .eq("user_id", user.id)
+      .eq("status", "failed")
+      .select("id")
+      .maybeSingle();
+
+    if (retryError) {
+      console.error("Publishing queue retry update failed:", retryError);
+      return NextResponse.json({ error: "Could not retry this queue item." }, { status: 500 });
+    }
+
+    if (!retried) {
+      return NextResponse.json({ error: "This item changed before it could be retried. Refresh and try again." }, { status: 409 });
+    }
+
+    return NextResponse.json({ success: true, message: "Queue item safely scheduled for retry." });
   } catch (error) {
     console.error("Publishing queue cancellation error:", error);
     return NextResponse.json({ error: "Could not cancel this queue item." }, { status: 500 });
