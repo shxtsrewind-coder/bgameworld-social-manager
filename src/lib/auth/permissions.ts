@@ -1,3 +1,5 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
 export type ApplicationRole = "owner" | "admin" | "editor";
 
 export type ApplicationPermission =
@@ -45,7 +47,7 @@ const APPLICATION_ROLES = new Set<ApplicationRole>([
 ]);
 
 export async function getApplicationRole(
-  supabase: any,
+  supabase: SupabaseClient,
   userId: string
 ): Promise<ApplicationRole | null> {
   const { data, error } = await supabase
