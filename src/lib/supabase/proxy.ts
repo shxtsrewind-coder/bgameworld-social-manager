@@ -1,6 +1,6 @@
-
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { getApplicationRole } from "@/lib/auth/permissions";
 
 export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({ request });
@@ -57,7 +57,6 @@ export async function updateSession(request: NextRequest) {
   if (isAuthenticated && pathname === "/login") {
     const url = request.nextUrl.clone();
     url.pathname = "/";
-
     const redirectResponse = NextResponse.redirect(url);
 
     response.cookies.getAll().forEach((cookie) => {
@@ -65,6 +64,22 @@ export async function updateSession(request: NextRequest) {
     });
 
     return redirectResponse;
+  }
+
+  if (isAuthenticated && user && pathname !== "/login" && pathname !== "/unauthorized") {
+    const role = await getApplicationRole(supabase, user.id);
+
+    if (!role) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/unauthorized";
+      const redirectResponse = NextResponse.redirect(url);
+
+      response.cookies.getAll().forEach((cookie) => {
+        redirectResponse.cookies.set(cookie);
+      });
+
+      return redirectResponse;
+    }
   }
 
   return response;
