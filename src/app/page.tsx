@@ -227,7 +227,15 @@ export default function Dashboard() {
     } finally {
       setAutoPilotLoading(false);
     }
-  }, []);
+  }, [
+    setAutoPilotEnabled,
+    setAutoPilotStartTime,
+    setAutoPilotEndTime,
+    setAutoPilotCategorySettings,
+    setAutoPilotLoading,
+    setAutoPilotError,
+    setAutoPilotSuccess,
+  ]);
 
   const saveAutoPilotSettings = useCallback(async () => {
     setAutoPilotSaving(true);
@@ -280,6 +288,7 @@ export default function Dashboard() {
     autoPilotEnabled,
     autoPilotStartTime,
     autoPilotEndTime,
+    setAutoPilotSuccess,
   ]);
 
   function updateCategorySetting(
