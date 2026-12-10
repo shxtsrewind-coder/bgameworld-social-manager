@@ -147,3 +147,163 @@ export async function POST(request: Request) {
     );
   }
 }
+
+
+async function requireOwner(request: Request) {
+  const authClient = await createClient();
+  const {
+    data: { user },
+    error,
+  } = await authClient.auth.getUser();
+
+  if (error || !user) {
+    return {
+      response: NextResponse.json({ error: "Please sign in again." }, { status: 401 }),
+      user: null,
+    };
+  }
+
+  const role = await getApplicationRole(authClient, user.id);
+  if (role !== "owner") {
+    return {
+      response: NextResponse.json({ error: "Only the workspace owner can manage users." }, { status: 403 }),
+      user: null,
+    };
+  }
+
+  return { response: null, user };
+}
+
+async function readManagementBody(request: Request) {
+  if (!request.headers.get("content-type")?.includes("application/json")) {
+    return null;
+  }
+  return request.json().catch(() => null);
+}
+
+function hasValidUserId(value: unknown): value is string {
+  return typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+function hasSameOrigin(request: Request) {
+  const origin = request.headers.get("origin");
+  return Boolean(origin && origin === new URL(request.url).origin);
+}
+
+export async function PATCH(request: Request) {
+  if (!hasSameOrigin(request)) {
+    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
+  }
+
+  const owner = await requireOwner(request);
+  if (owner.response || !owner.user) return owner.response;
+
+  const body = await readManagementBody(request);
+  const targetUserId = body && typeof body === "object" ? body.userId : null;
+  const requestedRole = body && typeof body === "object" ? body.role : null;
+
+  if (!hasValidUserId(targetUserId) || !INVITABLE_ROLES.has(String(requestedRole))) {
+    return NextResponse.json({ error: "Choose a valid user and role." }, { status: 400 });
+  }
+
+  if (targetUserId === owner.user.id) {
+    return NextResponse.json({ error: "You cannot change your own Owner access." }, { status: 403 });
+  }
+
+  try {
+    const admin = createAdminClient();
+    const { data: target, error: lookupError } = await admin
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", targetUserId)
+      .maybeSingle();
+
+    if (lookupError) {
+      console.error("Workspace role lookup failed:", lookupError);
+      return NextResponse.json({ error: "Could not verify that user's access." }, { status: 500 });
+    }
+
+    if (!target) {
+      return NextResponse.json({ error: "Workspace user not found." }, { status: 404 });
+    }
+
+    if (target.role === "owner") {
+      return NextResponse.json({ error: "The Owner role is protected and cannot be changed here." }, { status: 403 });
+    }
+
+    const { error: updateError } = await admin
+      .from("user_roles")
+      .update({ role: requestedRole, updated_at: new Date().toISOString() })
+      .eq("user_id", targetUserId)
+      .neq("role", "owner");
+
+    if (updateError) {
+      console.error("Workspace role update failed:", updateError);
+      return NextResponse.json({ error: "Could not update the user's role." }, { status: 500 });
+    }
+
+    return NextResponse.json({ success: true, message: "User role updated." });
+  } catch (error) {
+    console.error("Workspace role update endpoint failed:", error);
+    return NextResponse.json({ error: "Could not update the user's role." }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: Request) {
+  if (!hasSameOrigin(request)) {
+    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
+  }
+
+  const owner = await requireOwner(request);
+  if (owner.response || !owner.user) return owner.response;
+
+  const body = await readManagementBody(request);
+  const targetUserId = body && typeof body === "object" ? body.userId : null;
+
+  if (!hasValidUserId(targetUserId)) {
+    return NextResponse.json({ error: "Choose a valid workspace user." }, { status: 400 });
+  }
+
+  if (targetUserId === owner.user.id) {
+    return NextResponse.json({ error: "You cannot revoke your own Owner access." }, { status: 403 });
+  }
+
+  try {
+    const admin = createAdminClient();
+    const { data: target, error: lookupError } = await admin
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", targetUserId)
+      .maybeSingle();
+
+    if (lookupError) {
+      console.error("Workspace access lookup failed:", lookupError);
+      return NextResponse.json({ error: "Could not verify that user's access." }, { status: 500 });
+    }
+
+    if (!target) {
+      return NextResponse.json({ error: "Workspace user not found." }, { status: 404 });
+    }
+
+    if (target.role === "owner") {
+      return NextResponse.json({ error: "The Owner account is protected and cannot be removed here." }, { status: 403 });
+    }
+
+    const { error: deleteError } = await admin
+      .from("user_roles")
+      .delete()
+      .eq("user_id", targetUserId)
+      .neq("role", "owner");
+
+    if (deleteError) {
+      console.error("Workspace access revocation failed:", deleteError);
+      return NextResponse.json({ error: "Could not revoke workspace access." }, { status: 500 });
+    }
+
+    return NextResponse.json({ success: true, message: "Workspace access revoked." });
+  } catch (error) {
+    console.error("Workspace access revocation endpoint failed:", error);
+    return NextResponse.json({ error: "Could not revoke workspace access." }, { status: 500 });
+  }
+}
