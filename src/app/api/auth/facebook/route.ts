@@ -1,12 +1,14 @@
-import { NextResponse } from "next/server";
+import { NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
 const FACEBOOK_PAGE_ID = "1486405157887685";
 
 export async function GET() {
+  await connection();
+
   try {
-    // Verify that the dashboard user is logged in.
     const supabase = await createClient();
+
     const {
       data: { user },
       error: authError,
@@ -14,39 +16,47 @@ export async function GET() {
 
     if (authError || !user) {
       return NextResponse.json(
-        { error: "Please log in first." },
+        { connected: false, error: "Please log in first." },
         { status: 401 }
       );
     }
 
-    // Read the Meta token only on the server.
     const token = process.env.META_SYSTEM_USER_ACCESS_TOKEN;
 
     if (!token) {
       return NextResponse.json(
-        { error: "Meta system-user token is not configured." },
+        {
+          connected: false,
+          error: "Meta system-user token is not configured.",
+        },
         { status: 500 }
       );
     }
 
-    // Ask Meta which Pages this system user can access.
     const url = new URL(
-      "https://graph.facebook.com/v27.0/me/accounts"
+      "https://" + "graph.facebook.com/v27.0/me/accounts"
     );
 
-    url.searchParams.set("fields", "id,name,tasks,access_token");
+    url.searchParams.set("fields", "id,name,tasks");
     url.searchParams.set("limit", "100");
-    url.searchParams.set("access_token", token);
 
-    const response = await fetch(url, { cache: "no-store" });
+    const response = await fetch(url, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      cache: "no-store",
+    });
+
     const result = await response.json();
 
     if (!response.ok) {
       return NextResponse.json(
         {
+          connected: false,
           error:
             result?.error?.message ||
-            "Meta could not verify the Page access.",
+            "Meta could not verify Facebook Page access.",
         },
         { status: response.status }
       );
@@ -74,7 +84,36 @@ export async function GET() {
       );
     }
 
-    // Never send either access token to the browser.
+    const { data: account, error: accountError } = await supabase
+      .from("social_accounts")
+      .upsert(
+        {
+          user_id: user.id,
+          platform: "facebook",
+          account_name: page.name,
+          platform_account_id: page.id,
+          is_connected: true,
+          connected_at: new Date().toISOString(),
+        },
+        {
+          onConflict: "user_id,platform,platform_account_id",
+        }
+      )
+      .select("id")
+      .single();
+
+    if (accountError || !account) {
+      console.error("Facebook account save failed:", accountError);
+
+      return NextResponse.json(
+        {
+          connected: false,
+          error: "Facebook is accessible, but the Page could not be saved.",
+        },
+        { status: 500 }
+      );
+    }
+
     return NextResponse.json({
       connected: true,
       page: {
@@ -82,10 +121,16 @@ export async function GET() {
         name: page.name,
         tasks: page.tasks,
       },
+      socialAccountId: account.id,
     });
-  } catch {
+  } catch (error) {
+    console.error("Facebook connection check failed:", error);
+
     return NextResponse.json(
-      { error: "Something went wrong while checking Facebook access." },
+      {
+        connected: false,
+        error: "Something went wrong while checking Facebook access.",
+      },
       { status: 500 }
     );
   }

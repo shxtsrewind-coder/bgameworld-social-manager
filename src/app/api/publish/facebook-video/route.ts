@@ -1,0 +1,95 @@
+
+import { NextResponse } from "next/server";
+
+import { createClient } from "@/lib/supabase/server";
+import {
+  FacebookPublishError,
+  publishFacebookContent,
+} from "@/lib/facebook/publish-content";
+
+export const maxDuration = 60;
+
+export async function POST(request: Request) {
+  try {
+    const supabase = await createClient();
+
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return NextResponse.json(
+        { error: "Please sign in before publishing." },
+        { status: 401 }
+      );
+    }
+
+    const body = await request.json().catch(() => null);
+    const contentId = body?.contentId;
+
+    if (typeof contentId !== "string" || !contentId.trim()) {
+      return NextResponse.json(
+        { error: "A valid content ID is required." },
+        { status: 400 }
+      );
+    }
+
+    const suppliedCaption =
+      typeof body.caption === "string" ? body.caption.trim() : "";
+
+    const { data: content, error: contentError } = await supabase
+      .from("content")
+      .select("id, media_type")
+      .eq("id", contentId)
+      .eq("user_id", user.id)
+      .single();
+
+    if (contentError || !content) {
+      return NextResponse.json(
+        { error: "Could not find this content in your library." },
+        { status: 404 }
+      );
+    }
+
+    if (content.media_type !== "video") {
+      return NextResponse.json(
+        { error: "Please select a video from your Media Library." },
+        { status: 400 }
+      );
+    }
+
+    const result = await publishFacebookContent({
+      supabase,
+      userId: user.id,
+      contentId,
+      ...(suppliedCaption ? { caption: suppliedCaption } : {}),
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: "Your video was sent to the Mr. Bean FanPage.",
+      facebookVideoId: result.postId,
+    });
+  } catch (error) {
+    console.error("Facebook video publishing error:", error);
+
+    if (error instanceof FacebookPublishError) {
+      return NextResponse.json(
+        {
+          error: error.message,
+          uncertain: error.uncertain,
+          retryable: error.retryable,
+        },
+        {
+          status: error.uncertain ? 502 : error.retryable ? 503 : 400,
+        }
+      );
+    }
+
+    return NextResponse.json(
+      { error: "An unexpected error occurred while publishing the video." },
+      { status: 500 }
+    );
+  }
+}

@@ -1,0 +1,89 @@
+
+import { NextResponse } from "next/server";
+
+import { createClient } from "@/lib/supabase/server";
+import {
+  FacebookPublishError,
+  publishFacebookContent,
+} from "@/lib/facebook/publish-content";
+
+export async function POST(request: Request) {
+  try {
+    const supabase = await createClient();
+
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return NextResponse.json(
+        { error: "Please sign in before publishing." },
+        { status: 401 }
+      );
+    }
+
+    const body = await request.json().catch(() => null);
+    const contentId = body?.contentId;
+
+    if (typeof contentId !== "string" || !contentId.trim()) {
+      return NextResponse.json(
+        { error: "A valid content ID is required." },
+        { status: 400 }
+      );
+    }
+
+    const { data: content, error: contentError } = await supabase
+      .from("content")
+      .select("id, media_type")
+      .eq("id", contentId)
+      .eq("user_id", user.id)
+      .single();
+
+    if (contentError || !content) {
+      return NextResponse.json(
+        { error: "Could not find this content in your library." },
+        { status: 404 }
+      );
+    }
+
+    if (content.media_type !== "image") {
+      return NextResponse.json(
+        { error: "This endpoint only accepts image posts." },
+        { status: 400 }
+      );
+    }
+
+    const result = await publishFacebookContent({
+      supabase,
+      userId: user.id,
+      contentId,
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: "Your image was published to the Mr. Bean FanPage.",
+      facebookPostId: result.postId,
+    });
+  } catch (error) {
+    console.error("Facebook image publishing error:", error);
+
+    if (error instanceof FacebookPublishError) {
+      return NextResponse.json(
+        {
+          error: error.message,
+          uncertain: error.uncertain,
+          retryable: error.retryable,
+        },
+        {
+          status: error.uncertain ? 502 : error.retryable ? 503 : 400,
+        }
+      );
+    }
+
+    return NextResponse.json(
+      { error: "An unexpected error occurred while publishing." },
+      { status: 500 }
+    );
+  }
+}
