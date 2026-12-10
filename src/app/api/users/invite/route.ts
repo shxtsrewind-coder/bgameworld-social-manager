@@ -268,7 +268,7 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
   }
 
-  const owner = await requireOwner(request);
+  const owner = await requireOwner();
   if (owner.response) return owner.response;
   if (!owner.user) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
 
