@@ -40,6 +40,15 @@ type Post = {
   caption: string | null;
 };
 
+type PublishingHistoryRow = {
+  id: string;
+  content_id: string | null;
+  platform: string;
+  status: string;
+  published_at: string | null;
+  created_at: string;
+};
+
 type CategorySetting = {
   postsPerDay: number;
   enabled: boolean;
@@ -66,6 +75,7 @@ export default function Dashboard() {
   const [posts, setPosts] = useState<Post[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>([]);
+  const [publishingHistory, setPublishingHistory] = useState<PublishingHistoryRow[]>([]);
 
   const [showModal, setShowModal] = useState(false);
   const [title, setTitle] = useState("");
@@ -379,6 +389,23 @@ export default function Dashboard() {
 
       setMediaAssets((imageData ?? []) as MediaAsset[]);
 
+      const { data: historyData, error: historyError } = await supabase
+        .from("publishing_history")
+        .select("id, content_id, platform, status, published_at, created_at")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false })
+        .limit(100);
+
+      if (!active) return;
+
+      if (historyError) {
+        setError("Could not load your publishing history. Please refresh and try again.");
+        setLoading(false);
+        return;
+      }
+
+      setPublishingHistory((historyData ?? []) as PublishingHistoryRow[]);
+
       const categoryMap = new Map(
         loadedCategories.map((category) => [
           category.id,
@@ -684,11 +711,7 @@ export default function Dashboard() {
   const scheduled = posts.filter(
     (post) => post.status === "scheduled"
   ).length;
-  const published = posts.filter(
-    (post) => post.status === "published"
-  );
-
-  const totalDailyPosts = categories.reduce((total, category) => {
+const totalDailyPosts = categories.reduce((total, category) => {
     const setting = autoPilotCategorySettings[category.id];
     return total + (
       setting?.enabled ? setting.postsPerDay : 0
@@ -1251,25 +1274,39 @@ export default function Dashboard() {
 
                 {activePage === "Publishing history" && (
                   <div className="mt-6 space-y-3">
-                    {published.length === 0 ? (
-                      <p className="text-sm text-slate-400">
-                        Published posts will appear here.
-                      </p>
+                    {loading ? (
+                      <p className="text-sm text-slate-400">Loading your publishing history...</p>
+                    ) : publishingHistory.length === 0 ? (
+                      <p className="text-sm text-slate-400">Your publishing activity will appear here.</p>
                     ) : (
-                      published.map((post) => (
-                        <div
-                          key={post.id}
-                          className="rounded-xl border border-white/5 bg-white/[0.03] p-4"
-                        >
-                          <p className="text-sm font-medium">{post.title}</p>
-                          <p className="mt-1 text-xs text-slate-500">
-                            {post.category} · {post.date}
-                          </p>
-                          <span className="mt-3 inline-block rounded-full bg-emerald-500/10 px-3 py-1 text-xs text-emerald-400">
-                            Published
-                          </span>
-                        </div>
-                      ))
+                      publishingHistory.map((entry) => {
+                        const relatedPost = posts.find((post) => post.id === entry.content_id);
+                        const eventDate = entry.published_at ?? entry.created_at;
+                        const normalizedStatus = entry.status.toLowerCase();
+                        const statusLabel = normalizedStatus.replaceAll("_", " ");
+                        const isSuccess = normalizedStatus === "published" || normalizedStatus === "success";
+
+                        return (
+                          <div key={entry.id} className="rounded-xl border border-white/5 bg-white/[0.03] p-4">
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium">{relatedPost?.title ?? "Post activity"}</p>
+                                <p className="mt-1 text-xs text-slate-500">
+                                  {entry.platform} · {new Date(eventDate).toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short" })}
+                                </p>
+                              </div>
+                              <span className={`rounded-full px-3 py-1 text-xs capitalize ${isSuccess ? "bg-emerald-500/10 text-emerald-400" : "bg-amber-500/10 text-amber-300"}`}>
+                                {statusLabel}
+                              </span>
+                            </div>
+                            {!isSuccess && (
+                              <p className="mt-2 text-xs text-slate-400">
+                                This publishing attempt did not complete successfully. Check your Page connection and post, then review before retrying.
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })
                     )}
                   </div>
                 )}
