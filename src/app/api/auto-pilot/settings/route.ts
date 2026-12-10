@@ -65,6 +65,23 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
+  const origin = request.headers.get("origin");
+  const requestUrl = new URL(request.url);
+
+  if (!origin || origin !== requestUrl.origin) {
+    return NextResponse.json(
+      { error: "Invalid request origin." },
+      { status: 403 }
+    );
+  }
+
+  if (!request.headers.get("content-type")?.includes("application/json")) {
+    return NextResponse.json(
+      { error: "Unsupported request format." },
+      { status: 415 }
+    );
+  }
+
   try {
     const supabase = await createClient();
 
