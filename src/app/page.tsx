@@ -57,6 +57,11 @@ const navigation = [
 
 export default function Dashboard() {
   const [activePage, setActivePage] = useState("Overview");
+  const [applicationRole, setApplicationRole] = useState<"owner" | "admin" | "editor" | null>(null);
+  const isAdmin = applicationRole === "owner" || applicationRole === "admin";
+  const visibleNavigation = navigation.filter((item) =>
+    isAdmin || (item.name !== "Auto-Pilot" && item.name !== "Social accounts")
+  );
 
   const [posts, setPosts] = useState<Post[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -268,13 +273,15 @@ export default function Dashboard() {
   }
 
   useEffect(() => {
+    if (!isAdmin) return;
+
     const timer = window.setTimeout(() => {
       void checkFacebookConnection();
       void loadAutoPilotSettings();
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [checkFacebookConnection, loadAutoPilotSettings]);
+  }, [isAdmin, checkFacebookConnection, loadAutoPilotSettings]);
 
   // Load categories, saved posts, and uploaded media.
   useEffect(() => {
@@ -312,6 +319,22 @@ export default function Dashboard() {
         setLoading(false);
         return;
       }
+
+      const { data: roleData, error: roleError } = await supabase
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (!active) return;
+
+      if (roleError || !roleData || !["owner", "admin", "editor"].includes(roleData.role)) {
+        setError("Your workspace role could not be verified. Please sign in again or contact the workspace owner.");
+        setLoading(false);
+        return;
+      }
+
+      setApplicationRole(roleData.role as "owner" | "admin" | "editor");
 
       const loadedCategories = (categoryData ?? []) as Category[];
       setCategories(loadedCategories);
@@ -690,7 +713,7 @@ export default function Dashboard() {
           </p>
 
           <nav className="space-y-1">
-            {navigation.map((item) => (
+            {visibleNavigation.map((item) => (
               <button
                 key={item.name}
                 onClick={() => setActivePage(item.name)}
@@ -949,7 +972,7 @@ export default function Dashboard() {
                   )}
                 </div>
 
-                {activePage === "Auto-Pilot" && (
+                {isAdmin && activePage === "Auto-Pilot" && (
                   <div className="mt-6 space-y-6">
                     <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-5">
                       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1170,7 +1193,7 @@ export default function Dashboard() {
                   </div>
                 )}
 
-                {activePage === "Social accounts" && (
+                {isAdmin && activePage === "Social accounts" && (
                   <div className="mt-6 grid gap-4 md:grid-cols-2">
                     <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5">
                       <div className="flex items-start justify-between gap-3">
@@ -1293,7 +1316,7 @@ export default function Dashboard() {
                               {post.status}
                             </span>
 
-                            {post.status === "draft" &&
+                            {isAdmin && post.status === "draft" &&
                               post.mediaPath &&
                               post.caption?.trim() && (
                                 <button
