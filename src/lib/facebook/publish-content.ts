@@ -412,19 +412,21 @@ export async function publishFacebookContent({
     }
 
     // Facebook accepted the post. Update our content record.
-    const { error: updateError } = await supabase
+    const { data: updatedContent, error: updateError } = await supabase
       .from("content")
       .update({
         status: "published",
         caption: finalCaption,
       })
       .eq("id", contentId)
-      .eq("user_id", userId);
+      .eq("user_id", userId)
+      .select("id")
+      .maybeSingle();
 
-    if (updateError) {
+    if (updateError || !updatedContent) {
       console.error(
-        "Facebook accepted the post, but the content update failed:",
-        updateError,
+        "Facebook accepted the post, but the content update could not be confirmed:",
+        updateError ?? "The content row was not updated.",
       );
 
       throw new FacebookPublishError(
