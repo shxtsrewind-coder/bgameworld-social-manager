@@ -425,6 +425,29 @@ export default function MediaLibraryPage() {
       });
 
     if (insertError) {
+      // Another upload may have created this record after our initial
+      // lookup. Treat that unique-index conflict as a successful recovery.
+      if (insertError.code === "23505") {
+        const { data: concurrentRecord, error: concurrentCheckError } =
+          await supabase
+            .from("content")
+            .select("id")
+            .eq("user_id", userId)
+            .eq("media_path", storagePath)
+            .limit(1)
+            .maybeSingle();
+
+        if (!concurrentCheckError && concurrentRecord) {
+          return;
+        }
+
+        if (concurrentCheckError) {
+          throw new Error(
+            `Duplicate upload was detected, but the existing record could not be verified: ${concurrentCheckError.message}`
+          );
+        }
+      }
+
       throw new Error(
         `File is in Storage, but database record failed: ${insertError.message}`
       );
