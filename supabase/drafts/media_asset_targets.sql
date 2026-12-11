@@ -120,7 +120,9 @@ alter table public.media_asset_target_history enable row level security;
 
 -- No client-facing policies or grants. The worker and trusted server routes
 -- use the server-only service_role client. RLS remains enabled as defense in depth.
-grant select, insert, update on public.media_asset_targets to service_role;
+revoke all on table public.media_asset_targets from anon, authenticated;
+revoke all on table public.media_asset_target_history from anon, authenticated;
+grant select, insert, update on table public.media_asset_targets to service_role;
 grant select, insert on public.media_asset_target_history to service_role;
 
 -- Atomically claim due targets. SKIP LOCKED prevents overlapping cron runs
