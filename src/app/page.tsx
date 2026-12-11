@@ -69,6 +69,7 @@ type CategorySetting = {
 const navigation = [
   { name: "Overview", icon: "◫" },
   { name: "Content library", icon: "▤" },
+  { name: "Upload media", icon: "⬆" },
   { name: "Publishing queue", icon: "◷" },
   { name: "Auto-Pilot", icon: "✦" },
   { name: "Calendar", icon: "▦" },
@@ -894,7 +895,13 @@ const totalDailyPosts = categories.reduce((total, category) => {
             {visibleNavigation.map((item) => (
               <button
                 key={item.name}
-                onClick={() => setActivePage(item.name)}
+                onClick={() => {
+                  if (item.name === "Upload media") {
+                    window.location.href = "/media-library";
+                    return;
+                  }
+                  setActivePage(item.name);
+                }}
                 className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm transition ${
                   activePage === item.name
                     ? "bg-blue-600/15 font-semibold text-blue-400"
@@ -961,7 +968,13 @@ const totalDailyPosts = categories.reduce((total, category) => {
               {navigation.map((item) => (
                 <button
                   key={item.name}
-                  onClick={() => setActivePage(item.name)}
+                  onClick={() => {
+                  if (item.name === "Upload media") {
+                    window.location.href = "/media-library";
+                    return;
+                  }
+                  setActivePage(item.name);
+                }}
                   className={`shrink-0 rounded-lg px-3 py-2 text-xs ${
                     activePage === item.name
                       ? "bg-blue-600 text-white"
