@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import LogoutButton from "@/components/logout-button";
 import Link from "next/link";
@@ -124,6 +124,7 @@ export default function Dashboard() {
   const [facebookSavingPageId, setFacebookSavingPageId] = useState("");
   const [selectedSocialAccountId, setSelectedSocialAccountId] = useState("");
 
+  const autoPilotRequestId = useRef(0);
   const [autoPilotEnabled, setAutoPilotEnabled] = useState(false);
   const [autoPilotStartTime, setAutoPilotStartTime] = useState("08:00");
   const [autoPilotEndTime, setAutoPilotEndTime] = useState("20:00");
@@ -263,6 +264,7 @@ export default function Dashboard() {
 
   const loadAutoPilotSettings = useCallback(async () => {
     if (!selectedSocialAccountId) return;
+    const requestId = ++autoPilotRequestId.current;
     await Promise.resolve();
     setAutoPilotLoading(true);
     setAutoPilotError("");
@@ -277,6 +279,7 @@ export default function Dashboard() {
 
       const result = await response.json();
 
+      if (requestId !== autoPilotRequestId.current) return;
       if (!response.ok) {
         throw new Error(
           result.error || "Could not load Auto-Pilot settings."
@@ -310,13 +313,15 @@ export default function Dashboard() {
 
       setAutoPilotCategorySettings(savedSettings);
     } catch (loadError) {
-      setAutoPilotError(
-        loadError instanceof Error
-          ? loadError.message
-          : "Could not load Auto-Pilot settings."
-      );
+      if (requestId === autoPilotRequestId.current) {
+        setAutoPilotError(
+          loadError instanceof Error
+            ? loadError.message
+            : "Could not load Auto-Pilot settings."
+        );
+      }
     } finally {
-      setAutoPilotLoading(false);
+      if (requestId === autoPilotRequestId.current) setAutoPilotLoading(false);
     }
   }, [
     selectedSocialAccountId,
@@ -1077,6 +1082,11 @@ const totalDailyPosts = categories.reduce((total, category) => {
                 <select
                   value={selectedSocialAccountId}
                   onChange={(event) => {
+                    autoPilotRequestId.current += 1;
+                    setAutoPilotLoading(true);
+                    setAutoPilotEnabled(false);
+                    setAutoPilotStartTime("08:00");
+                    setAutoPilotEndTime("20:00");
                     setSelectedSocialAccountId(event.target.value);
                     setPosts([]);
                     setMediaAssets([]);
