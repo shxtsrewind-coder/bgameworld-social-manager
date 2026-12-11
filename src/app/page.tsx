@@ -122,6 +122,17 @@ export default function Dashboard() {
   const [facebookPages, setFacebookPages] = useState<FacebookPageOption[]>([]);
   const [facebookPagesLoading, setFacebookPagesLoading] = useState(false);
   const [facebookSavingPageId, setFacebookSavingPageId] = useState("");
+  const [instagramAccounts, setInstagramAccounts] = useState<Array<{
+    id: string;
+    username: string;
+    pageId: string;
+    pageName: string;
+    connected: boolean;
+    socialAccountId: string | null;
+  }>>([]);
+  const [instagramLoading, setInstagramLoading] = useState(false);
+  const [instagramSavingId, setInstagramSavingId] = useState("");
+  const [instagramError, setInstagramError] = useState("");
   const [selectedSocialAccountId, setSelectedSocialAccountId] = useState("");
 
   const autoPilotRequestId = useRef(0);
@@ -261,6 +272,71 @@ export default function Dashboard() {
       setFacebookSavingPageId("");
     }
   }, [loadFacebookPages]);
+
+  const loadInstagramAccounts = useCallback(async () => {
+    setInstagramLoading(true);
+    setInstagramError("");
+
+    try {
+      const response = await fetch("/api/auth/instagram", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || "Could not load Instagram accounts.");
+      }
+
+      setInstagramAccounts(Array.isArray(result.accounts) ? result.accounts : []);
+    } catch (loadError) {
+      setInstagramError(
+        loadError instanceof Error
+          ? loadError.message
+          : "Could not check Instagram access."
+      );
+    } finally {
+      setInstagramLoading(false);
+    }
+  }, []);
+
+  const saveInstagramConnection = useCallback(async (account: {
+    id: string;
+    pageId: string;
+  }) => {
+    setInstagramSavingId(account.id);
+    setInstagramError("");
+
+    try {
+      const response = await fetch("/api/auth/instagram", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({
+          pageId: account.pageId,
+          instagramAccountId: account.id,
+        }),
+      });
+      const result = await response.json();
+
+      if (!response.ok || !result.connected) {
+        throw new Error(result.error || "Could not save this Instagram connection.");
+      }
+
+      await loadInstagramAccounts();
+      setSuccess(`${result.account.username ? "@" + result.account.username : result.account.pageName} Instagram connection saved.`);
+    } catch (saveError) {
+      setInstagramError(
+        saveError instanceof Error
+          ? saveError.message
+          : "Could not save the Instagram connection."
+      );
+    } finally {
+      setInstagramSavingId("");
+    }
+  }, [loadInstagramAccounts]);
 
   const loadAutoPilotSettings = useCallback(async () => {
     if (!selectedSocialAccountId) return;
@@ -466,10 +542,11 @@ export default function Dashboard() {
     const timer = window.setTimeout(() => {
       void checkFacebookConnection();
       void loadFacebookPages();
+      void loadInstagramAccounts();
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [isAdmin, checkFacebookConnection, loadFacebookPages]);
+  }, [isAdmin, checkFacebookConnection, loadFacebookPages, loadInstagramAccounts]);
 
   useEffect(() => {
     if (isAdmin && selectedSocialAccountId) void loadAutoPilotSettings();
@@ -1718,14 +1795,59 @@ const totalDailyPosts = categories.reduce((total, category) => {
                       )}
                     </div>
 
-                    <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5">
-                      <h3 className="font-semibold">Instagram Business</h3>
-                      <p className="mt-3 text-sm text-slate-400">
-                        Not connected yet
-                      </p>
-                      <span className="mt-5 inline-block rounded-full bg-amber-500/10 px-3 py-1 text-xs text-amber-400">
-                        Setup required
-                      </span>
+                    <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5 md:col-span-2">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h3 className="font-semibold">Instagram Business</h3>
+                          <p className="mt-1 text-sm text-slate-400">
+                            Instagram professional accounts linked to your accessible Facebook Pages.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={loadInstagramAccounts}
+                          disabled={instagramLoading}
+                          className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold hover:bg-white/5 disabled:opacity-50"
+                        >
+                          {instagramLoading ? "Checking..." : "Check Instagram"}
+                        </button>
+                      </div>
+
+                      {instagramLoading && instagramAccounts.length === 0 ? (
+                        <p className="mt-4 text-sm text-slate-400">Checking Meta for linked Instagram accounts...</p>
+                      ) : instagramAccounts.length === 0 ? (
+                        <p className="mt-4 text-sm text-slate-400">
+                          No linked Instagram professional accounts were found. The Instagram account must be Business or Creator and linked to a Facebook Page.
+                        </p>
+                      ) : (
+                        <div className="mt-4 divide-y divide-white/10">
+                          {instagramAccounts.map((account) => (
+                            <div key={account.id} className="flex flex-wrap items-center justify-between gap-3 py-4">
+                              <div className="min-w-0">
+                                <p className="font-medium">{account.username ? `@${account.username}` : "Instagram account"}</p>
+                                <p className="mt-1 text-xs text-slate-500">Linked Facebook Page: {account.pageName}</p>
+                              </div>
+                              {account.connected ? (
+                                <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-xs text-emerald-400">
+                                  Connection saved
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => saveInstagramConnection({ id: account.id, pageId: account.pageId })}
+                                  disabled={Boolean(instagramSavingId)}
+                                  className="rounded-lg bg-pink-600 px-4 py-2 text-sm font-semibold hover:bg-pink-500 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  {instagramSavingId === account.id ? "Saving..." : "Connect Instagram"}
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {instagramError && (
+                        <p role="alert" className="mt-3 text-sm text-amber-300">{instagramError}</p>
+                      )}
                     </div>
                   </div>
                 )}
