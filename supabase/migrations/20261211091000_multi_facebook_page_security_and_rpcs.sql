@@ -126,6 +126,9 @@ with check (
   )
 );
 
+-- Remove the previous Page-agnostic save signature.
+drop function if exists public.save_auto_pilot_settings(boolean,time,time,jsonb);
+
 -- Page-specific settings save. Category IDs must be global or owned by this user.
 create or replace function public.save_auto_pilot_settings(
   p_social_account_id uuid,
@@ -312,5 +315,17 @@ begin
   return coalesce(v_updated, false);
 end;
 $function$;
+
+-- These SECURITY DEFINER lock RPCs are internal scheduler operations only.
+-- Never expose caller-controlled user IDs through the public Data API.
+revoke all on function public.try_acquire_auto_pilot_generation_lock(uuid,uuid,date,integer,uuid) from public, anon, authenticated;
+revoke all on function public.heartbeat_auto_pilot_generation_lock(uuid,uuid,date,uuid,integer) from public, anon, authenticated;
+revoke all on function public.finish_auto_pilot_generation_lock(uuid,uuid,date,text,uuid) from public, anon, authenticated;
+grant execute on function public.try_acquire_auto_pilot_generation_lock(uuid,uuid,date,integer,uuid) to service_role;
+grant execute on function public.heartbeat_auto_pilot_generation_lock(uuid,uuid,date,uuid,integer) to service_role;
+grant execute on function public.finish_auto_pilot_generation_lock(uuid,uuid,date,text,uuid) to service_role;
+
+revoke all on function public.save_auto_pilot_settings(uuid,boolean,time,time,jsonb) from public, anon;
+grant execute on function public.save_auto_pilot_settings(uuid,boolean,time,time,jsonb) to authenticated;
 
 commit;
