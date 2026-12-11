@@ -13,6 +13,10 @@ type UploadItem = {
   message: string;
 };
 
+type Folder = { id: string; parent_id: string | null; name: string };
+type Account = { id: string; platform: string; account_name: string; is_connected: boolean };
+type Assignment = { folder_id: string; social_account_id: string; enabled: boolean };
+
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = [".mp4", ".mov", ".m4v", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".avif"];
 
@@ -23,6 +27,45 @@ export default function SharedMediaPage() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [assignments, setAssignments] = useState<Assignment[]>([]);
+  const [selectedFolder, setSelectedFolder] = useState("");
+  const [newFolderName, setNewFolderName] = useState("");
+  const [selectedAccounts, setSelectedAccounts] = useState<string[]>([]);
+  const [folderBusy, setFolderBusy] = useState(false);
+
+  async function loadFolders() {
+    const response = await fetch("/api/media-folders", { credentials: "same-origin" });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not load folders.");
+    setFolders(result.folders || []); setAccounts(result.accounts || []); setAssignments(result.assignments || []);
+    if (!selectedFolder && result.folders?.length) setSelectedFolder(result.folders[0].id);
+  }
+
+  useState(() => { void loadFolders().catch((e) => setError(e instanceof Error ? e.message : "Could not load folders.")); });
+
+  async function createFolder() {
+    if (!newFolderName.trim() || folderBusy) return;
+    setFolderBusy(true); setError("");
+    try {
+      const response = await fetch("/api/media-folders", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: newFolderName.trim() }) });
+      const result = await response.json(); if (!response.ok) throw new Error(result.error || "Could not create folder.");
+      setNewFolderName(""); await loadFolders(); setSelectedFolder(result.folder.id);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not create folder."); }
+    finally { setFolderBusy(false); }
+  }
+
+  async function saveAssignments() {
+    if (!selectedFolder || folderBusy) return;
+    setFolderBusy(true); setError("");
+    try {
+      const response = await fetch("/api/media-folders", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ folderId: selectedFolder, accountIds: selectedAccounts }) });
+      const result = await response.json(); if (!response.ok) throw new Error(result.error || "Could not save account assignments.");
+      await loadFolders(); setNotice("Folder account assignments saved.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not save assignments."); }
+    finally { setFolderBusy(false); }
+  }
 
   function update(id: string, changes: Partial<UploadItem>) {
     setItems((current) => current.map((item) => item.id === id ? { ...item, ...changes } : item));
@@ -114,7 +157,7 @@ export default function SharedMediaPage() {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ assetId: init.assetId, filename: item.file.name }),
+      body: JSON.stringify({ assetId: init.assetId, filename: item.file.name, folderId: selectedFolder || null }),
     });
     const complete = await completeResponse.json();
     if (!completeResponse.ok) throw new Error(complete.error || "The file uploaded, but registration failed.");
@@ -159,6 +202,8 @@ export default function SharedMediaPage() {
   }
 
   const readyCount = items.filter((item) => item.status === "ready" || item.status === "failed").length;
+  const folderAssignments = assignments.filter((a) => a.folder_id === selectedFolder && a.enabled).map((a) => a.social_account_id);
+  if (selectedFolder && selectedAccounts.length === 0 && folderAssignments.length) setSelectedAccounts(folderAssignments);
 
   return (
     <main className="mx-auto w-full max-w-6xl px-6 py-10 text-white">
@@ -166,9 +211,25 @@ export default function SharedMediaPage() {
         <p className="text-sm font-medium uppercase tracking-[0.22em] text-emerald-400">Content workspace</p>
         <h1 className="mt-2 text-3xl font-semibold tracking-tight">Shared media library</h1>
         <p className="mt-2 max-w-2xl text-sm text-white/60">
-          Upload an original image or video once. You will be able to assign it to Facebook, Instagram and YouTube separately.
+          Choose a folder and upload original media once. Its folder determines which connected accounts receive it.
         </p>
       </div>
+
+      <section className="mb-6 rounded-2xl border border-white/10 bg-white/[0.03] p-6">
+        <h2 className="text-lg font-medium">Organize into a folder</h2>
+        <p className="mt-1 text-sm text-white/55">Create a category folder, then connect the social accounts that should receive its content.</p>
+        <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+          <input value={newFolderName} onChange={(e) => setNewFolderName(e.target.value)} placeholder="e.g. Mr. Bean - Puzzle" className="min-w-0 flex-1 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white" />
+          <button type="button" onClick={createFolder} disabled={folderBusy || !newFolderName.trim()} className="rounded-xl border border-white/15 px-4 py-2 text-sm disabled:opacity-40">Create folder</button>
+        </div>
+        <div className="mt-4">
+          <label className="text-sm text-white/70">Selected folder</label>
+          <select value={selectedFolder} onChange={(e) => { setSelectedFolder(e.target.value); setSelectedAccounts(assignments.filter((a) => a.folder_id === e.target.value && a.enabled).map((a) => a.social_account_id)); }} className="mt-1 w-full rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white">
+            <option value="">Choose a folder</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+          </select>
+        </div>
+        {selectedFolder && <><p className="mt-4 text-sm font-medium">Publish this folder to:</p><div className="mt-2 grid gap-2 sm:grid-cols-3">{accounts.map((account) => <label key={account.id} className="flex items-center gap-2 rounded-lg border border-white/10 p-3 text-sm"><input type="checkbox" checked={selectedAccounts.includes(account.id)} onChange={(e) => setSelectedAccounts((old) => e.target.checked ? [...old, account.id] : old.filter((id) => id !== account.id))} /><span>{account.platform} · {account.account_name}</span></label>)}</div><button type="button" onClick={saveAssignments} disabled={folderBusy} className="mt-3 rounded-xl bg-white/10 px-4 py-2 text-sm hover:bg-white/15 disabled:opacity-40">Save folder accounts</button></>}
+      </section>
 
       <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-6">
         <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
