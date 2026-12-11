@@ -103,6 +103,15 @@ export async function PUT(request: Request) {
       const { error: insertError } = await supabase.from("media_folder_accounts").insert(accountIds.map((social_account_id: string) => ({ user_id: user.id, folder_id: folderId, social_account_id, enabled: true })));
       if (insertError) throw insertError;
     }
+    if (accountIds.length) {
+      const { data: assets, error: assetError } = await supabase.from("media_assets").select("id").eq("user_id", user.id).eq("folder_id", folderId);
+      if (assetError) throw assetError;
+      if (assets?.length) {
+        const targets = assets.flatMap((asset) => accountIds.map((social_account_id: string) => ({ user_id: user.id, media_asset_id: asset.id, social_account_id, status: "scheduled", scheduled_at: new Date().toISOString() })));
+        const { error: targetError } = await supabase.from("media_asset_targets").upsert(targets, { onConflict: "media_asset_id,social_account_id", ignoreDuplicates: true });
+        if (targetError) throw targetError;
+      }
+    }
     return NextResponse.json({ success: true, assignedAccountIds: accountIds });
   } catch (error) {
     console.error("Folder account assignment failed:", error);
