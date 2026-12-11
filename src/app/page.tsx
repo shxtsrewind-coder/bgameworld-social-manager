@@ -449,6 +449,15 @@ export default function Dashboard() {
     let active = true;
 
     async function loadDashboard() {
+      if (!selectedSocialAccountId) {
+        setPosts([]);
+        setMediaAssets([]);
+        setPublishingHistory([]);
+        setQueueEntries([]);
+        setLoading(false);
+        return;
+      }
+
       const supabase = createClient();
 
       setLoading(true);
@@ -1041,6 +1050,11 @@ const totalDailyPosts = categories.reduce((total, category) => {
                   value={selectedSocialAccountId}
                   onChange={(event) => {
                     setSelectedSocialAccountId(event.target.value);
+                    setPosts([]);
+                    setMediaAssets([]);
+                    setPublishingHistory([]);
+                    setQueueEntries([]);
+                    setAutoPilotCategorySettings({});
                     setAutoPilotPreview(null);
                     setAutoPilotError("");
                     setAutoPilotSuccess("");
