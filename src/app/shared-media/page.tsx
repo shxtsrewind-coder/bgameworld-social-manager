@@ -99,7 +99,7 @@ export default function SharedMediaPage() {
           progress: Math.round(sent / total * 100),
           message: "Uploading original file…",
         }),
-        onSuccess: resolve,
+        onSuccess: () => resolve(),
       });
 
       upload.findPreviousUploads()
