@@ -14,7 +14,7 @@ export async function GET() {
   }
 
   const admin = createAdminClient();
-  const { data, error: queryError } = await admin.schema("private")
+  const { data, error: queryError } = await admin
     .from("youtube_connections")
     .select("youtube_channel_id, channel_title, connected_at")
     .eq("user_id", user.id)
