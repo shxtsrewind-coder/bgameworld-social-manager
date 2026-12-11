@@ -46,14 +46,30 @@ export async function POST() {
       TARGET_FILES.includes(record.source_filename) &&
       record.status === "draft" &&
       record.social_account_id === TARGET_PAGE_ID &&
+      typeof record.media_path === "string" &&
       record.media_path.startsWith(`${user.id}/${TARGET_PAGE_ID}/Stanford_Prison_2/`)
     );
 
-    if (validRecords.length !== 15 || records?.length !== 15) {
+    // A retry after a partial cleanup may legitimately find fewer than 15
+    // records, including zero after a completed cleanup. Reject anything
+    // outside the exact allowlist or any duplicate filename.
+    const filenames = validRecords.map((record) => record.source_filename);
+    const hasDuplicateFilenames = new Set(filenames).size !== filenames.length;
+    if (validRecords.length !== (records || []).length || hasDuplicateFilenames) {
       return NextResponse.json({
-        error: "Safety check stopped deletion: expected exactly 15 matching draft test videos.",
+        error: "Safety check stopped deletion: found an unexpected record or duplicate filename.",
         found: records?.length || 0,
       }, { status: 409 });
+    }
+
+    if (validRecords.length === 0) {
+      return NextResponse.json({
+        success: true,
+        deleted: 0,
+        storageObjectsRemoved: 0,
+        alreadyCleaned: true,
+        categoryPreserved: true,
+      });
     }
 
     const recordIds = validRecords.map((record) => record.id);
@@ -74,23 +90,38 @@ export async function POST() {
 
     if (storageError) throw storageError;
 
-    const { error: deleteRecordsError } = await admin
+    const { data: deletedRecords, error: deleteRecordsError } = await admin
       .from("content")
       .delete()
       .eq("user_id", user.id)
       .eq("social_account_id", TARGET_PAGE_ID)
       .eq("category_id", category.id)
-      .in("id", recordIds);
+      .in("id", recordIds)
+      .select("id");
 
     if (deleteRecordsError) {
+      console.error("Test media database cleanup failed:", deleteRecordsError);
       return NextResponse.json({
-        error: "Storage files were removed, but database cleanup failed. Please contact support before retrying.",
+        error: "Storage files were removed, but database cleanup failed. You can safely retry this cleanup.",
+        detail: deleteRecordsError.message,
+      }, { status: 500 });
+    }
+
+    if ((deletedRecords || []).length !== recordIds.length) {
+      console.error("Test media cleanup deleted fewer database records than expected.", {
+        expected: recordIds.length,
+        deleted: deletedRecords?.length || 0,
+      });
+      return NextResponse.json({
+        error: "Storage cleanup completed, but not all database records were removed. You can safely retry.",
+        deleted: deletedRecords?.length || 0,
+        expected: recordIds.length,
       }, { status: 500 });
     }
 
     return NextResponse.json({
       success: true,
-      deleted: validRecords.length,
+      deleted: (deletedRecords || []).length,
       storageObjectsRemoved: storagePaths.length,
       categoryPreserved: true,
     });
