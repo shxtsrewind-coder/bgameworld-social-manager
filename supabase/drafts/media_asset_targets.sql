@@ -21,6 +21,7 @@ begin;
 create table if not exists public.media_asset_targets (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
+  constraint media_asset_targets_user_id_id_key unique (user_id, id),
   media_asset_id uuid not null,
   social_account_id uuid not null,
   content_id uuid null references public.content(id) on delete set null,
@@ -87,10 +88,15 @@ create unique index if not exists media_asset_targets_queue_content_unique_idx
 -- One audit row per target attempt and lifecycle event.
 create table if not exists public.media_asset_target_history (
   id uuid primary key default gen_random_uuid(),
-  target_id uuid not null
-    references public.media_asset_targets(id) on delete restrict,
+  target_id uuid not null,
   user_id uuid not null references auth.users(id) on delete cascade,
   social_account_id uuid not null,
+  constraint media_asset_target_history_user_target_fkey
+    foreign key (user_id, target_id)
+    references public.media_asset_targets(user_id, id) on delete restrict,
+  constraint media_asset_target_history_user_account_fkey
+    foreign key (user_id, social_account_id)
+    references public.social_accounts(user_id, id) on delete restrict,
   platform text not null
     check (platform in ('facebook', 'instagram', 'youtube')),
   attempt_number integer not null check (attempt_number > 0),
@@ -136,7 +142,7 @@ as $$
       and t.claim_token is null
     order by t.scheduled_at asc, t.created_at asc
     for update of t skip locked
-    limit pg_catalog.greatest(1, pg_catalog.least(pg_catalog.coalesce(p_batch_size, 5), 20))
+    limit greatest(1, least(coalesce(p_batch_size, 5), 20))
   ),
   claimed_targets as (
     update public.media_asset_targets as t
@@ -145,7 +151,7 @@ as $$
         last_attempt_at = pg_catalog.now(),
         claim_token = pg_catalog.gen_random_uuid(),
         claim_expires_at = pg_catalog.now() + pg_catalog.make_interval(
-          mins => pg_catalog.greatest(5, pg_catalog.least(pg_catalog.coalesce(p_lease_minutes, 15), 60))
+          mins => greatest(5, least(coalesce(p_lease_minutes, 15), 60))
         ),
         updated_at = pg_catalog.now()
     from due_targets as d
@@ -185,7 +191,7 @@ as $$
   with renewed as (
     update public.media_asset_targets
     set claim_expires_at = pg_catalog.now() + pg_catalog.make_interval(
-          mins => pg_catalog.greatest(5, pg_catalog.least(pg_catalog.coalesce(p_lease_minutes, 15), 60))
+          mins => greatest(5, least(coalesce(p_lease_minutes, 15), 60))
         ),
         updated_at = pg_catalog.now()
     where id = p_target_id
