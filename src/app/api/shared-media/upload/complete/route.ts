@@ -128,6 +128,28 @@ export async function POST(request: Request) {
 
     if (insertError) throw insertError;
 
+    if (folderId) {
+      const { data: links, error: linksError } = await admin
+        .from("media_folder_accounts")
+        .select("social_account_id")
+        .eq("user_id", user.id)
+        .eq("folder_id", folderId)
+        .eq("enabled", true);
+      if (linksError) throw linksError;
+      if (links?.length) {
+        const targets = links.map((link) => ({
+          user_id: user.id,
+          media_asset_id: asset.id,
+          social_account_id: link.social_account_id,
+          status: "draft",
+        }));
+        const { error: targetError } = await admin
+          .from("media_asset_targets")
+          .upsert(targets, { onConflict: "media_asset_id,social_account_id", ignoreDuplicates: true });
+        if (targetError) throw targetError;
+      }
+    }
+
     return NextResponse.json({ success: true, asset });
   } catch (error) {
     console.error("Shared media upload completion failed:", error);
