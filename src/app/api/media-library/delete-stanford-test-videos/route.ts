@@ -2,8 +2,6 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-export const runtime = "nodejs";
-
 const TARGET_PAGE_ID = "4973fa53-a389-4e22-a95b-8450473f113a";
 const TARGET_CATEGORY = "Stanford Prison 2";
 const TARGET_FILES = Array.from(
