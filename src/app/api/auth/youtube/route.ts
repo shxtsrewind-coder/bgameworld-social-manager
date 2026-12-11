@@ -43,7 +43,7 @@ export async function GET(request: Request) {
     "https://www.googleapis.com/auth/youtube.upload",
   ].join(" "));
   authorizationUrl.searchParams.set("access_type", "offline");
-  authorizationUrl.searchParams.set("prompt", "consent");
+  authorizationUrl.searchParams.set("prompt", "select_account consent");
   authorizationUrl.searchParams.set("include_granted_scopes", "true");
   authorizationUrl.searchParams.set("state", state);
 
