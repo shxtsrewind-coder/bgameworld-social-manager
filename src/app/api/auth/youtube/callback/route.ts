@@ -63,7 +63,7 @@ export async function GET(request: Request) {
     });
     const tokens = await tokenResponse.json();
     if (!tokenResponse.ok || typeof tokens.access_token !== "string") {
-      console.error("Google token exchange failed:", tokenResponse.status);
+      console.error("Google token exchange failed:", tokenResponse.status, tokens.error, tokens.error_description);
       return fail("Google could not complete the YouTube connection. Please try again.", 502);
     }
 
@@ -79,8 +79,14 @@ export async function GET(request: Request) {
     const channelId = channel?.id;
     const channelTitle = channel?.snippet?.title;
     if (!channelResponse.ok || typeof channelId !== "string" || typeof channelTitle !== "string") {
-      console.error("YouTube channel lookup failed:", channelResponse.status);
-      return fail("Google authorized access, but no YouTube channel could be found on this account.", 502);
+      const apiError = channelResult?.error;
+      console.error("YouTube channel lookup failed:", {
+        httpStatus: channelResponse.status,
+        apiStatus: apiError?.status,
+        apiMessage: apiError?.message,
+        reasons: Array.isArray(apiError?.errors) ? apiError.errors.map((item: { reason?: string }) => item.reason).filter(Boolean) : [],
+      });
+      return fail("Google authorized access, but YouTube's API could not retrieve the channel. Please try again after the API configuration is checked.", 502);
     }
 
     const admin = createAdminClient();
