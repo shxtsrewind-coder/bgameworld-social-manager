@@ -78,15 +78,27 @@ export async function GET(request: Request) {
     }
 
     const admin = createAdminClient();
+    const { data: previousConnection, error: previousError } = await admin
+      .from("youtube_connections")
+      .select("encrypted_refresh_token")
+      .eq("user_id", user.id)
+      .eq("youtube_channel_id", channelId)
+      .maybeSingle();
+    if (previousError) {
+      console.error("Existing YouTube token lookup failed:", previousError);
+      return fail("The existing YouTube connection could not be checked. Please try again.", 500);
+    }
+
     const encryptedAccessToken = encryptGoogleToken(tokens.access_token);
-    const { error: tokenError } = await admin.schema("private").from("youtube_connections").upsert({
+    const encryptedRefreshToken = typeof tokens.refresh_token === "string"
+      ? encryptGoogleToken(tokens.refresh_token)
+      : previousConnection?.encrypted_refresh_token ?? null;
+    const { error: tokenError } = await admin.from("youtube_connections").upsert({
       user_id: user.id,
       youtube_channel_id: channelId,
       channel_title: channelTitle,
       encrypted_access_token: encryptedAccessToken,
-      encrypted_refresh_token: typeof tokens.refresh_token === "string"
-        ? encryptGoogleToken(tokens.refresh_token)
-        : null,
+      encrypted_refresh_token: encryptedRefreshToken,
       token_expires_at: new Date(Date.now() + Number(tokens.expires_in || 3600) * 1000).toISOString(),
       scopes: typeof tokens.scope === "string" ? tokens.scope.split(" ") : [],
       connected_at: new Date().toISOString(),
