@@ -1097,10 +1097,10 @@ const totalDailyPosts = categories.reduce((total, category) => {
                     ["Scheduled posts", scheduled, "Waiting to publish"],
                     [
                       "Connected accounts",
-                      facebookConnected ? "1" : "0",
-                      facebookConnected
+                      String(facebookPages.filter((page) => page.connected).length),
+                      facebookPages.filter((page) => page.connected).length === 1
                         ? "Facebook Page connected"
-                        : "Connect your channels",
+                        : "Facebook Pages connected",
                     ],
                     ["Drafts", drafts.length, "Saved for publishing"],
                   ].map(([label, value, description]) => (
