@@ -317,7 +317,6 @@ export async function processPublishingQueue({
         .select("id, platform, platform_account_id, is_connected")
         .eq("id", item.social_account_id)
         .eq("user_id", item.user_id)
-        .eq("social_account_id", item.social_account_id)
         .maybeSingle();
 
       if (accountError) {
@@ -345,6 +344,7 @@ export async function processPublishingQueue({
         .from("auto_pilot_settings")
         .select("enabled")
         .eq("user_id", item.user_id)
+        .eq("social_account_id", item.social_account_id)
         .maybeSingle();
 
       if (latestSettingsError) {
