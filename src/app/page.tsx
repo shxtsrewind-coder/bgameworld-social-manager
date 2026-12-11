@@ -652,6 +652,7 @@ export default function Dashboard() {
         credentials: "same-origin",
         body: JSON.stringify({
           contentId: selectedMedia.id,
+          socialAccountId: selectedSocialAccountId,
         }),
       });
 
@@ -864,8 +865,8 @@ export default function Dashboard() {
 
     const confirmed = window.confirm(
       post.mediaType === "video"
-        ? "Publish this video and caption publicly to Mr. Bean FanPage?"
-        : "Publish this image and caption to Mr. Bean FanPage?"
+        ? "Publish this video and caption to the selected Facebook Page?"
+        : "Publish this image and caption to the selected Facebook Page?"
     );
 
     if (!confirmed) return;
@@ -887,6 +888,7 @@ export default function Dashboard() {
           credentials: "same-origin",
           body: JSON.stringify({
             contentId: postId,
+            socialAccountId: selectedSocialAccountId,
           }),
         }
       );
@@ -907,7 +909,7 @@ export default function Dashboard() {
         )
       );
 
-      setSuccess("Successfully published to Mr. Bean FanPage.");
+      setSuccess("Successfully published to the selected Facebook Page.");
     } catch (publishError) {
       setError(
         publishError instanceof Error
