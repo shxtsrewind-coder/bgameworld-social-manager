@@ -69,13 +69,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "The uploaded file could not be found. Please finish the upload and try again." }, { status: 409 });
     }
 
-    const metadata = objectInfo.metadata as Record<string, unknown> | null;
-    const actualSize = Number(metadata?.size);
-    const actualMimeType = typeof metadata?.mimetype === "string"
-      ? metadata.mimetype
-      : typeof metadata?.contentType === "string"
-        ? metadata.contentType
-        : "";
+    // Storage .info() response shapes can differ by Storage API version.
+    // Read size and MIME from metadata first, then fall back to top-level fields.
+    const info = objectInfo as unknown as Record<string, unknown>;
+    const metadata = info.metadata && typeof info.metadata === "object"
+      ? info.metadata as Record<string, unknown>
+      : info;
+    const rawSize = metadata.size ?? metadata.contentLength ?? info.size ?? info.contentLength;
+    const actualSize = Number(rawSize);
+    const rawMimeType = metadata.mimetype ?? metadata.contentType ?? info.mimetype ?? info.contentType;
+    const actualMimeType = typeof rawMimeType === "string" ? rawMimeType : "";
 
     if (!Number.isSafeInteger(actualSize) || actualSize <= 0 || actualSize > SHARED_MEDIA_MAX_FILE_SIZE) {
       return NextResponse.json({ error: "The uploaded file exceeds the 50 MB limit or has invalid size metadata." }, { status: 400 });
