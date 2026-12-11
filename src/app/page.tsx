@@ -66,6 +66,14 @@ type CategorySetting = {
   enabled: boolean;
 };
 
+type FacebookPageOption = {
+  id: string;
+  name: string;
+  tasks: string[];
+  connected: boolean;
+  socialAccountId: string | null;
+};
+
 const navigation = [
   { name: "Overview", icon: "◫" },
   { name: "Content library", icon: "▤" },
@@ -111,6 +119,9 @@ export default function Dashboard() {
   const [facebookPageName, setFacebookPageName] = useState("");
   const [facebookLoading, setFacebookLoading] = useState(true);
   const [facebookError, setFacebookError] = useState("");
+  const [facebookPages, setFacebookPages] = useState<FacebookPageOption[]>([]);
+  const [facebookPagesLoading, setFacebookPagesLoading] = useState(false);
+  const [facebookSavingPageId, setFacebookSavingPageId] = useState("");
 
   const [autoPilotEnabled, setAutoPilotEnabled] = useState(false);
   const [autoPilotStartTime, setAutoPilotStartTime] = useState("08:00");
@@ -182,6 +193,65 @@ export default function Dashboard() {
       setFacebookLoading(false);
     }
   }, []);
+
+  const loadFacebookPages = useCallback(async () => {
+    setFacebookPagesLoading(true);
+    setFacebookError("");
+
+    try {
+      const response = await fetch("/api/auth/facebook", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || "Could not load Facebook Pages.");
+      }
+
+      setFacebookPages(Array.isArray(result.pages) ? result.pages : []);
+    } catch (loadError) {
+      setFacebookError(
+        loadError instanceof Error
+          ? loadError.message
+          : "Could not load Facebook Pages."
+      );
+    } finally {
+      setFacebookPagesLoading(false);
+    }
+  }, []);
+
+  const saveFacebookPageConnection = useCallback(async (pageId: string) => {
+    setFacebookSavingPageId(pageId);
+    setFacebookError("");
+
+    try {
+      const response = await fetch("/api/auth/facebook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({ pageId }),
+      });
+      const result = await response.json();
+
+      if (!response.ok || !result.connected) {
+        throw new Error(result.error || "Could not save this Facebook Page.");
+      }
+
+      await loadFacebookPages();
+      setSuccess(`${result.page.name} connection saved.`);
+    } catch (saveError) {
+      setFacebookError(
+        saveError instanceof Error
+          ? saveError.message
+          : "Could not save this Facebook Page."
+      );
+    } finally {
+      setFacebookSavingPageId("");
+    }
+  }, [loadFacebookPages]);
 
   const loadAutoPilotSettings = useCallback(async () => {
     await Promise.resolve();
@@ -352,11 +422,12 @@ export default function Dashboard() {
 
     const timer = window.setTimeout(() => {
       void checkFacebookConnection();
+      void loadFacebookPages();
       void loadAutoPilotSettings();
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [isAdmin, checkFacebookConnection, loadAutoPilotSettings]);
+  }, [isAdmin, checkFacebookConnection, loadFacebookPages, loadAutoPilotSettings]);
 
   // Load categories, saved posts, and uploaded media.
   useEffect(() => {
@@ -1494,6 +1565,66 @@ const totalDailyPosts = categories.reduce((total, category) => {
                           ? "Checking..."
                           : "Check connection"}
                       </button>
+                    </div>
+
+                    <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5 md:col-span-2">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h3 className="font-semibold">Available Facebook Pages</h3>
+                          <p className="mt-1 text-sm text-slate-400">
+                            Pages the configured Meta system user can access. Saving a connection does not switch the dashboard or change existing publishing settings.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={loadFacebookPages}
+                          disabled={facebookPagesLoading}
+                          className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold hover:bg-white/5 disabled:opacity-50"
+                        >
+                          {facebookPagesLoading ? "Refreshing..." : "Refresh Pages"}
+                        </button>
+                      </div>
+
+                      {facebookPagesLoading && facebookPages.length === 0 ? (
+                        <p className="mt-4 text-sm text-slate-400">Loading Pages from Meta...</p>
+                      ) : facebookPages.length === 0 ? (
+                        <p className="mt-4 text-sm text-slate-400">
+                          No accessible Pages are listed yet. Check the Meta system-user Page access, then refresh.
+                        </p>
+                      ) : (
+                        <div className="mt-4 divide-y divide-white/10">
+                          {facebookPages.map((page) => (
+                            <div key={page.id} className="flex flex-wrap items-center justify-between gap-3 py-4">
+                              <div className="min-w-0">
+                                <p className="font-medium">{page.name}</p>
+                                <p className="mt-1 text-xs text-slate-500">Page ID: {page.id}</p>
+                                {page.tasks.length > 0 && (
+                                  <p className="mt-1 text-xs text-slate-500">
+                                    Meta permissions: {page.tasks.join(", ")}
+                                  </p>
+                                )}
+                              </div>
+                              {page.connected ? (
+                                <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-xs text-emerald-400">
+                                  Connection saved
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => saveFacebookPageConnection(page.id)}
+                                  disabled={Boolean(facebookSavingPageId)}
+                                  className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  {facebookSavingPageId === page.id ? "Saving..." : "Save Page connection"}
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {facebookError && (
+                        <p role="alert" className="mt-3 text-sm text-amber-300">{facebookError}</p>
+                      )}
                     </div>
 
                     <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5">
