@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { userHasPermission } from "@/lib/auth/permissions";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const supabase = await createClient();
 
@@ -38,33 +38,50 @@ export async function GET() {
 
     if (categoryError) throw categoryError;
 
-    const { error: settingsInsertError } = await supabase
-      .from("auto_pilot_settings")
-      .upsert(
-        { user_id: user.id },
-        { onConflict: "user_id", ignoreDuplicates: true }
-      );
+    const socialAccountId = new URL(request.url).searchParams.get("socialAccountId");
+    if (!socialAccountId) {
+      return NextResponse.json({ error: "Choose a Facebook Page first." }, { status: 400 });
+    }
 
-    if (settingsInsertError) throw settingsInsertError;
+    const { data: account, error: accountError } = await supabase
+      .from("social_accounts")
+      .select("id")
+      .eq("id", socialAccountId)
+      .eq("user_id", user.id)
+      .eq("platform", "facebook")
+      .eq("is_connected", true)
+      .maybeSingle();
+
+    if (accountError || !account) {
+      return NextResponse.json({ error: "That Facebook Page is not connected to this workspace." }, { status: 403 });
+    }
 
     const { data: settings, error: settingsError } = await supabase
       .from("auto_pilot_settings")
       .select("enabled, timezone, posting_start_time, posting_end_time")
       .eq("user_id", user.id)
-      .single();
+      .eq("social_account_id", socialAccountId)
+      .maybeSingle();
 
     if (settingsError) throw settingsError;
 
-    const { data: categorySettings, error: categorySettingsError } =
-      await supabase
-        .from("auto_pilot_category_settings")
-        .select("category_id, posts_per_day, enabled")
-        .eq("user_id", user.id);
+    const { data: categorySettings, error: categorySettingsError } = await supabase
+      .from("auto_pilot_category_settings")
+      .select("category_id, posts_per_day, enabled")
+      .eq("user_id", user.id)
+      .eq("social_account_id", socialAccountId);
 
     if (categorySettingsError) throw categorySettingsError;
 
+    const responseSettings = settings ?? {
+      enabled: false,
+      timezone: "Africa/Lagos",
+      posting_start_time: "08:00:00",
+      posting_end_time: "20:00:00",
+    };
+
     return NextResponse.json({
-      settings,
+      settings: responseSettings,
       categories: categories ?? [],
       categorySettings: categorySettings ?? [],
     });
@@ -131,6 +148,7 @@ export async function PUT(request: Request) {
 
     const {
       enabled,
+      socialAccountId,
       postingStartTime,
       postingEndTime,
       categorySettings,
@@ -140,6 +158,8 @@ export async function PUT(request: Request) {
 
     if (
       typeof enabled !== "boolean" ||
+      typeof socialAccountId !== "string" ||
+      !socialAccountId ||
       typeof postingStartTime !== "string" ||
       typeof postingEndTime !== "string" ||
       !timePattern.test(postingStartTime) ||
@@ -196,6 +216,7 @@ export async function PUT(request: Request) {
     const { error: saveError } = await supabase.rpc(
       "save_auto_pilot_settings",
       {
+        p_social_account_id: socialAccountId,
         p_enabled: enabled,
         p_posting_start_time: postingStartTime,
         p_posting_end_time: postingEndTime,
