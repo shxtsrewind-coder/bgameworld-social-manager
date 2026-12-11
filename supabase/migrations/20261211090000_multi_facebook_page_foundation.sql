@@ -87,8 +87,8 @@ set social_account_id = (
   from public.social_accounts sa
   where sa.user_id = s.user_id
     and sa.platform = 'facebook'
+    and sa.platform_account_id = '1486405157887685'
     and sa.is_connected = true
-    and sa.platform_account_id is not null
 );
 
 alter table public.auto_pilot_category_settings
