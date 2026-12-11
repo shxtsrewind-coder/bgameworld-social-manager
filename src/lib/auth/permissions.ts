@@ -10,6 +10,7 @@ export type ApplicationPermission =
   | "publish_content"
   | "manage_auto_pilot"
   | "manage_facebook_connection"
+  | "manage_youtube_connection"
   | "manage_users";
 
 const ROLE_PERMISSIONS: Record<ApplicationRole, readonly ApplicationPermission[]> = {
@@ -21,6 +22,7 @@ const ROLE_PERMISSIONS: Record<ApplicationRole, readonly ApplicationPermission[]
     "publish_content",
     "manage_auto_pilot",
     "manage_facebook_connection",
+    "manage_youtube_connection",
     "manage_users",
   ],
   admin: [
@@ -31,6 +33,7 @@ const ROLE_PERMISSIONS: Record<ApplicationRole, readonly ApplicationPermission[]
     "publish_content",
     "manage_auto_pilot",
     "manage_facebook_connection",
+    "manage_youtube_connection",
   ],
   editor: [
     "view_dashboard",
