@@ -60,37 +60,31 @@ function getRelativePath(file: File): string {
 }
 
 function getCategoryName(file: File): string | null {
-  const path = getRelativePath(file).toLowerCase();
-  const folders = path.split("/");
+  const folders = getRelativePath(file)
+    .split("/")
+    .map((folder) => folder.trim())
+    .filter(Boolean);
 
-  const mrBeanIndex = folders.findIndex(
-    (folder) => folder.trim() === "mr. bean"
-  );
+  // Preserve the existing Mr. Bean and Puzzle category assignments.
+  const rootFolder = folders[0] || "";
+  const normalizedRoot = rootFolder.toLowerCase();
 
-  if (mrBeanIndex !== -1) {
+  if (normalizedRoot === "mr. bean") {
     return "Mr Bean";
   }
 
-  const puzzleIndex = folders.findIndex(
-    (folder) => folder.trim() === "mrbean-puzzle-pack"
-  );
-
-  if (puzzleIndex !== -1) {
-    const puzzleContents = folders.slice(puzzleIndex + 1);
-
-    if (
-      puzzleContents.some(
-        (folder) =>
-          folder === "videos" ||
-          folder === "pictures" ||
-          folder === "polls"
-      )
-    ) {
-      return "Puzzle";
-    }
+  if (normalizedRoot === "mrbean-puzzle-pack") {
+    return "Puzzle";
   }
 
-  return null;
+  // Any other selected campaign folder becomes its own category.
+  // This supports new Page folders without maintaining a hard-coded list.
+  const categoryName = rootFolder
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return categoryName || null;
 }
 
 const contentTypesByExtension: Record<string, string> = {
@@ -545,6 +539,39 @@ export default function MediaLibraryPage() {
         );
       });
 
+      // Create a user-owned category for each new campaign folder.
+      // Existing shared Mr. Bean and Puzzle categories remain unchanged.
+      const requestedCategories = Array.from(
+        new Set(
+          readyItems
+            .map((item) => item.category)
+            .filter((name): name is string => Boolean(name))
+        )
+      );
+
+      for (const categoryName of requestedCategories) {
+        if (categoryMap.has(categoryName.toLowerCase())) continue;
+
+        const { data: createdCategory, error: createCategoryError } =
+          await supabase
+            .from("content_categories")
+            .insert({
+              user_id: user.id,
+              name: categoryName,
+              description: "Automatically created from an uploaded campaign folder.",
+            })
+            .select("id")
+            .single();
+
+        if (createCategoryError || !createdCategory) {
+          throw new Error(
+            `Could not create campaign category "${categoryName}": ${createCategoryError?.message || "No category ID returned"}`
+          );
+        }
+
+        categoryMap.set(categoryName.toLowerCase(), createdCategory.id);
+      }
+
       const projectUrl =
         process.env.NEXT_PUBLIC_SUPABASE_URL!;
 
@@ -715,15 +742,15 @@ export default function MediaLibraryPage() {
           </h2>
 
           <p className="mt-2 text-sm leading-6 text-slate-400">
-            Select your folders one at a time. Each selection will be
-            added to the same upload queue.
+            Select any campaign folder, one at a time. Its folder name will be
+            recognised automatically and used as its category. New campaign
+            folders do not need to be added to a preset list.
           </p>
 
           <div className="mt-4 space-y-2 text-sm text-slate-300">
-            <p>• MR. BEAN — Mr Bean videos</p>
-            <p>• MrBean-Puzzle-Pack/videos — Puzzle videos</p>
-            <p>• MrBean-Puzzle-Pack/pictures — Puzzle images</p>
-            <p>• MrBean-Puzzle-Pack/polls — Puzzle poll images</p>
+            <p>• Existing folders such as MR. BEAN and MrBean-Puzzle-Pack continue to work.</p>
+            <p>• New folders such as BETA HOMES or Stanford_Prison 2 are recognised automatically.</p>
+            <p>• Uploads are saved only to the Facebook Page selected above.</p>
           </div>
 
           <input
@@ -788,27 +815,15 @@ export default function MediaLibraryPage() {
                 Folder breakdown
               </h2>
 
-              <div className="grid gap-3 sm:grid-cols-3">
-                <p className="text-sm text-slate-400">
-                  Mr Bean videos:{" "}
-                  <strong className="text-white">
-                    {mrBeanCount}
-                  </strong>
-                </p>
-
-                <p className="text-sm text-slate-400">
-                  Puzzle videos:{" "}
-                  <strong className="text-white">
-                    {puzzleVideoCount}
-                  </strong>
-                </p>
-
-                <p className="text-sm text-slate-400">
-                  Puzzle pictures & polls:{" "}
-                  <strong className="text-white">
-                    {puzzlePictureCount}
-                  </strong>
-                </p>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {Array.from(new Set(queue.map((item) => item.category).filter((name): name is string => Boolean(name)))).map((categoryName) => (
+                  <p key={categoryName} className="text-sm text-slate-400">
+                    {categoryName}:{" "}
+                    <strong className="text-white">
+                      {queue.filter((item) => item.category === categoryName && item.file.size <= MAX_FILE_SIZE).length}
+                    </strong>
+                  </p>
+                ))}
               </div>
 
               <p className="mt-3 text-xs text-yellow-400">
