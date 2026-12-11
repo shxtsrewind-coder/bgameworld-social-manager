@@ -90,29 +90,11 @@ export async function POST() {
       }, { status: 500 });
     }
 
-    const { count: remainingContent, error: remainingError } = await admin
-      .from("content")
-      .select("id", { count: "exact", head: true })
-      .eq("category_id", category.id);
-
-    if (remainingError) throw remainingError;
-
-    let categoryRemoved = false;
-    if ((remainingContent || 0) === 0) {
-      const { error: categoryDeleteError } = await admin
-        .from("content_categories")
-        .delete()
-        .eq("id", category.id)
-        .eq("user_id", user.id);
-      if (categoryDeleteError) throw categoryDeleteError;
-      categoryRemoved = true;
-    }
-
     return NextResponse.json({
       success: true,
       deleted: validRecords.length,
       storageObjectsRemoved: storagePaths.length,
-      categoryRemoved,
+      categoryPreserved: true,
     });
   } catch (error) {
     console.error("Test media cleanup failed:", error);
