@@ -120,6 +120,17 @@ export default function Dashboard() {
   const [autoPilotSaving, setAutoPilotSaving] = useState(false);
   const [autoPilotError, setAutoPilotError] = useState("");
   const [autoPilotSuccess, setAutoPilotSuccess] = useState("");
+  const [autoPilotPreviewLoading, setAutoPilotPreviewLoading] = useState(false);
+  const [autoPilotPreviewError, setAutoPilotPreviewError] = useState("");
+  const [autoPilotPreview, setAutoPilotPreview] = useState<{
+    previews: Array<{ category: string; mediaType: string; caption: string; proposedTime: string }>;
+    errors: string[];
+    readOnly: boolean;
+    autoPilotEnabled: boolean;
+    databaseQueueWrites: number;
+    postsPublished: number;
+    note: string;
+  } | null>(null);
 
   const checkFacebookConnection = useCallback(async () => {
     await Promise.resolve();
@@ -290,6 +301,36 @@ export default function Dashboard() {
     autoPilotEndTime,
     setAutoPilotSuccess,
   ]);
+
+
+  const runAutoPilotPreview = useCallback(async () => {
+    setAutoPilotPreviewLoading(true);
+    setAutoPilotPreviewError("");
+    setAutoPilotPreview(null);
+
+    try {
+      const response = await fetch("/api/auto-pilot/preview", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const result = await response.json();
+
+      if (!response.ok || !result.readOnly) {
+        throw new Error(result.error || "Could not generate the safe preview.");
+      }
+
+      setAutoPilotPreview(result);
+    } catch (previewError) {
+      setAutoPilotPreviewError(
+        previewError instanceof Error
+          ? previewError.message
+          : "Could not generate the safe preview."
+      );
+    } finally {
+      setAutoPilotPreviewLoading(false);
+    }
+  }, []);
 
   function updateCategorySetting(
     id: string,
@@ -1144,6 +1185,66 @@ const totalDailyPosts = categories.reduce((total, category) => {
                           />
                         </label>
                       </div>
+                    </div>
+
+
+                    <div className="rounded-xl border border-purple-500/30 bg-purple-500/5 p-5">
+                      <div className="flex flex-wrap items-center justify-between gap-4">
+                        <div>
+                          <h3 className="font-semibold">Safe Auto-Pilot Preview</h3>
+                          <p className="mt-1 text-sm text-slate-400">
+                            Generate sample captions and proposed posting times. This preview does not add queue items or publish posts.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={runAutoPilotPreview}
+                          disabled={autoPilotPreviewLoading || autoPilotLoading}
+                          className="rounded-xl border border-purple-400/40 bg-purple-500/15 px-5 py-3 text-sm font-semibold text-purple-200 hover:bg-purple-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {autoPilotPreviewLoading ? "Generating preview..." : "Generate Preview"}
+                        </button>
+                      </div>
+
+                      {autoPilotPreviewError && (
+                        <p className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
+                          {autoPilotPreviewError}
+                        </p>
+                      )}
+
+                      {autoPilotPreview && (
+                        <div className="mt-5 space-y-4">
+                          <div className="flex flex-wrap gap-3 text-xs">
+                            <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-emerald-300">Read-only preview</span>
+                            <span className="rounded-full bg-white/5 px-3 py-1 text-slate-300">Queue writes: {autoPilotPreview.databaseQueueWrites}</span>
+                            <span className="rounded-full bg-white/5 px-3 py-1 text-slate-300">Published: {autoPilotPreview.postsPublished}</span>
+                            <span className="rounded-full bg-white/5 px-3 py-1 text-slate-300">Auto-Pilot: {autoPilotPreview.autoPilotEnabled ? "On" : "Off"}</span>
+                          </div>
+
+                          {autoPilotPreview.previews.length === 0 ? (
+                            <p className="text-sm text-slate-300">
+                              No preview slots are available right now. Try again during the configured posting window (8:00 AM–8:00 PM WAT).
+                            </p>
+                          ) : (
+                            autoPilotPreview.previews.map((item, index) => (
+                              <div key={index} className="rounded-lg border border-white/10 bg-black/20 p-4">
+                                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                                  <span className="text-xs font-semibold uppercase tracking-wide text-purple-300">{item.category} · {item.mediaType}</span>
+                                  <span className="text-xs text-slate-400">
+                                    {new Date(item.proposedTime).toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos" })} WAT
+                                  </span>
+                                </div>
+                                <p className="text-sm leading-6 text-slate-200">{item.caption}</p>
+                              </div>
+                            ))
+                          )}
+
+                          {autoPilotPreview.errors.length > 0 && (
+                            <p className="text-sm text-amber-300">{autoPilotPreview.errors.join(" ")}</p>
+                          )}
+                          <p className="text-xs text-slate-500">{autoPilotPreview.note}</p>
+                        </div>
+                      )}
                     </div>
 
                     {autoPilotError && (
