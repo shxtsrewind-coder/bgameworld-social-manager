@@ -1,15 +1,16 @@
 -- Multi-Facebook-Page foundation.
 -- This migration is intentionally NOT applied automatically.
 -- It preserves existing content, settings, generation locks, and publishing queue rows.
--- Existing rows are assigned to the user's single connected Facebook Page.
--- Abort rather than guessing if any affected user has zero or multiple connected Facebook Pages.
+-- Existing legacy rows are explicitly assigned to the original Mr. Bean FanPage.
+-- New Page connections must never be used to infer ownership of legacy content.
+-- Abort unless the original Mr. Bean Page is present exactly once for each affected user.
 
 begin;
 
 do $$
 declare
   affected_user uuid;
-  page_count integer;
+  legacy_page_count integer;
 begin
   for affected_user in
     select user_id from public.content
@@ -20,17 +21,17 @@ begin
     union
     select user_id from public.auto_pilot_generation_locks
   loop
-    select count(*) into page_count
+    select count(*) into legacy_page_count
     from public.social_accounts
     where user_id = affected_user
       and platform = 'facebook'
-      and is_connected = true
-      and platform_account_id is not null;
+      and platform_account_id = '1486405157887685'
+      and is_connected = true;
 
-    if page_count <> 1 then
+    if legacy_page_count <> 1 then
       raise exception
-        'Cannot safely assign legacy rows for user %: expected exactly one connected Facebook Page, found %',
-        affected_user, page_count;
+        'Cannot safely assign legacy rows for user %: expected exactly one connected legacy Mr. Bean FanPage (1486405157887685), found %',
+        affected_user, legacy_page_count;
     end if;
   end loop;
 end $$;
@@ -44,8 +45,8 @@ set social_account_id = (
   from public.social_accounts sa
   where sa.user_id = c.user_id
     and sa.platform = 'facebook'
+    and sa.platform_account_id = '1486405157887685'
     and sa.is_connected = true
-    and sa.platform_account_id is not null
 );
 
 alter table public.content
@@ -66,8 +67,8 @@ set social_account_id = (
   from public.social_accounts sa
   where sa.user_id = s.user_id
     and sa.platform = 'facebook'
+    and sa.platform_account_id = '1486405157887685'
     and sa.is_connected = true
-    and sa.platform_account_id is not null
 );
 
 alter table public.auto_pilot_settings
@@ -108,8 +109,8 @@ set social_account_id = (
   from public.social_accounts sa
   where sa.user_id = l.user_id
     and sa.platform = 'facebook'
+    and sa.platform_account_id = '1486405157887685'
     and sa.is_connected = true
-    and sa.platform_account_id is not null
 );
 
 alter table public.auto_pilot_generation_locks
