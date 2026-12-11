@@ -18,7 +18,13 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const cookieStore = await cookies();
   const expectedState = cookieStore.get(STATE_COOKIE)?.value;
-  cookieStore.delete(STATE_COOKIE);
+  cookieStore.set(STATE_COOKIE, "", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/api/auth/youtube/callback",
+    maxAge: 0,
+  });
 
   const fail = (message: string, status = 400) =>
     NextResponse.redirect(new URL("/?youtube_error=" + encodeURIComponent(message), request.url));
