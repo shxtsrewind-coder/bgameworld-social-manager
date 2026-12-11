@@ -122,6 +122,7 @@ export default function Dashboard() {
   const [facebookPages, setFacebookPages] = useState<FacebookPageOption[]>([]);
   const [facebookPagesLoading, setFacebookPagesLoading] = useState(false);
   const [facebookSavingPageId, setFacebookSavingPageId] = useState("");
+  const [selectedSocialAccountId, setSelectedSocialAccountId] = useState("");
 
   const [autoPilotEnabled, setAutoPilotEnabled] = useState(false);
   const [autoPilotStartTime, setAutoPilotStartTime] = useState("08:00");
@@ -210,7 +211,14 @@ export default function Dashboard() {
         throw new Error(result.error || "Could not load Facebook Pages.");
       }
 
-      setFacebookPages(Array.isArray(result.pages) ? result.pages : []);
+      const pages = (Array.isArray(result.pages) ? result.pages : []) as FacebookPageOption[];
+      setFacebookPages(pages);
+      setSelectedSocialAccountId((current) => {
+        if (current && pages.some((page) => page.connected && page.socialAccountId === current)) return current;
+        return pages.find((page) => page.connected && page.id === "1486405157887685")?.socialAccountId
+          || pages.find((page) => page.connected)?.socialAccountId
+          || "";
+      });
     } catch (loadError) {
       setFacebookError(
         loadError instanceof Error
@@ -254,13 +262,14 @@ export default function Dashboard() {
   }, [loadFacebookPages]);
 
   const loadAutoPilotSettings = useCallback(async () => {
+    if (!selectedSocialAccountId) return;
     await Promise.resolve();
     setAutoPilotLoading(true);
     setAutoPilotError("");
     setAutoPilotSuccess("");
 
     try {
-      const response = await fetch("/api/auto-pilot/settings", {
+      const response = await fetch(`/api/auto-pilot/settings?socialAccountId=${encodeURIComponent(selectedSocialAccountId)}`, {
         method: "GET",
         credentials: "same-origin",
         cache: "no-store",
@@ -310,6 +319,7 @@ export default function Dashboard() {
       setAutoPilotLoading(false);
     }
   }, [
+    selectedSocialAccountId,
     setAutoPilotEnabled,
     setAutoPilotStartTime,
     setAutoPilotEndTime,
@@ -344,6 +354,7 @@ export default function Dashboard() {
           postingStartTime: autoPilotStartTime,
           postingEndTime: autoPilotEndTime,
           categorySettings,
+          socialAccountId: selectedSocialAccountId,
         }),
       });
 
@@ -370,6 +381,7 @@ export default function Dashboard() {
     autoPilotEnabled,
     autoPilotStartTime,
     autoPilotEndTime,
+    selectedSocialAccountId,
     setAutoPilotSuccess,
   ]);
 
@@ -380,7 +392,7 @@ export default function Dashboard() {
     setAutoPilotPreview(null);
 
     try {
-      const response = await fetch("/api/auto-pilot/preview", {
+      const response = await fetch(`/api/auto-pilot/preview?socialAccountId=${encodeURIComponent(selectedSocialAccountId)}`, {
         method: "GET",
         credentials: "same-origin",
         cache: "no-store",
@@ -401,7 +413,7 @@ export default function Dashboard() {
     } finally {
       setAutoPilotPreviewLoading(false);
     }
-  }, []);
+  }, [selectedSocialAccountId]);
 
   function updateCategorySetting(
     id: string,
@@ -423,11 +435,14 @@ export default function Dashboard() {
     const timer = window.setTimeout(() => {
       void checkFacebookConnection();
       void loadFacebookPages();
-      void loadAutoPilotSettings();
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [isAdmin, checkFacebookConnection, loadFacebookPages, loadAutoPilotSettings]);
+  }, [isAdmin, checkFacebookConnection, loadFacebookPages]);
+
+  useEffect(() => {
+    if (isAdmin && selectedSocialAccountId) void loadAutoPilotSettings();
+  }, [isAdmin, selectedSocialAccountId, loadAutoPilotSettings]);
 
   // Load categories, saved posts, and uploaded media.
   useEffect(() => {
@@ -492,6 +507,7 @@ export default function Dashboard() {
             "id, title, category_id, status, media_type, created_at, media_path, caption"
           )
           .eq("user_id", user.id)
+          .eq("social_account_id", selectedSocialAccountId)
           .is("source_filename", null)
           .order("created_at", { ascending: false });
 
@@ -508,6 +524,7 @@ export default function Dashboard() {
           .from("content")
           .select("id, title, media_path, source_filename, media_type")
           .eq("user_id", user.id)
+          .eq("social_account_id", selectedSocialAccountId)
           .in("media_type", ["image", "video"])
           .not("media_path", "is", null)
           .not("source_filename", "is", null)
@@ -529,6 +546,7 @@ export default function Dashboard() {
         .from("publishing_history")
         .select("id, content_id, platform, status, published_at, created_at")
         .eq("user_id", user.id)
+        .eq("social_account_id", selectedSocialAccountId)
         .order("created_at", { ascending: false })
         .limit(100);
 
@@ -542,7 +560,7 @@ export default function Dashboard() {
 
       setPublishingHistory((historyData ?? []) as PublishingHistoryRow[]);
 
-      const queueResponse = await fetch("/api/publishing-queue", {
+      const queueResponse = await fetch(`/api/publishing-queue?socialAccountId=${encodeURIComponent(selectedSocialAccountId)}`, {
         method: "GET",
         credentials: "same-origin",
         cache: "no-store",
@@ -594,7 +612,7 @@ export default function Dashboard() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [selectedSocialAccountId]);
 
   // Generate an AI caption from the selected image or video using Gemini.
   async function generateCaption() {
@@ -685,6 +703,7 @@ export default function Dashboard() {
       .from("content")
       .insert({
         user_id: user.id,
+        social_account_id: selectedSocialAccountId,
         title: title.trim(),
         category_id: categoryId || null,
         media_type: selectedMedia.media_type,
@@ -752,7 +771,7 @@ export default function Dashboard() {
         method: "PATCH",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ queueId, action: "cancel" }),
+        body: JSON.stringify({ queueId, action: "cancel", socialAccountId: selectedSocialAccountId }),
       });
       const result = await response.json();
 
@@ -786,7 +805,7 @@ export default function Dashboard() {
         method: "PATCH",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ queueId, action: "retry" }),
+        body: JSON.stringify({ queueId, action: "retry", socialAccountId: selectedSocialAccountId }),
       });
       const result = await response.json();
 
@@ -1016,6 +1035,26 @@ const totalDailyPosts = categories.reduce((total, category) => {
               <h1 className="mt-1 text-xl font-bold">
                 {activePage}
               </h1>
+              <label className="mt-3 flex items-center gap-2 text-xs text-slate-400">
+                Facebook Page
+                <select
+                  value={selectedSocialAccountId}
+                  onChange={(event) => {
+                    setSelectedSocialAccountId(event.target.value);
+                    setAutoPilotPreview(null);
+                    setAutoPilotError("");
+                    setAutoPilotSuccess("");
+                    setError("");
+                    setSuccess("");
+                  }}
+                  disabled={facebookPagesLoading || facebookPages.filter((page) => page.connected && page.socialAccountId).length === 0}
+                  className="rounded-lg border border-white/10 bg-[#080b12] px-3 py-2 text-sm text-white"
+                >
+                  {facebookPages.filter((page) => page.connected && page.socialAccountId).map((page) => (
+                    <option key={page.socialAccountId!} value={page.socialAccountId!}>{page.name}</option>
+                  ))}
+                </select>
+              </label>
             </div>
 
             <div className="flex items-center gap-3">
