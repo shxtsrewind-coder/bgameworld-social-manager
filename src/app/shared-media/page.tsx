@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import * as tus from "tus-js-client";
 import { createClient } from "@/lib/supabase/client";
@@ -43,7 +43,7 @@ export default function SharedMediaPage() {
     if (!selectedFolder && result.folders?.length) setSelectedFolder(result.folders[0].id);
   }
 
-  useState(() => { void loadFolders().catch((e) => setError(e instanceof Error ? e.message : "Could not load folders.")); });
+  useEffect(() => { void loadFolders().catch((e) => setError(e instanceof Error ? e.message : "Could not load folders.")); }, []);
 
   async function createFolder() {
     if (!newFolderName.trim() || folderBusy) return;
@@ -203,7 +203,7 @@ export default function SharedMediaPage() {
 
   const readyCount = items.filter((item) => item.status === "ready" || item.status === "failed").length;
   const folderAssignments = assignments.filter((a) => a.folder_id === selectedFolder && a.enabled).map((a) => a.social_account_id);
-  if (selectedFolder && selectedAccounts.length === 0 && folderAssignments.length) setSelectedAccounts(folderAssignments);
+
 
   return (
     <main className="mx-auto w-full max-w-6xl px-6 py-10 text-white">
