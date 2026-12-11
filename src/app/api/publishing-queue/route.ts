@@ -75,6 +75,7 @@ export async function GET(request: Request) {
         .from("content")
         .select("id, title, media_type")
         .eq("user_id", user.id)
+        .eq("social_account_id", socialAccountId)
         .in("id", contentIds);
 
       if (contentError) {
