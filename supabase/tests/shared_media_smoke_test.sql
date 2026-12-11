@@ -38,15 +38,39 @@ insert into public.media_asset_targets(
   now() - interval '1 minute', 'scheduled'
 );
 
-do $$
+-- Assert browser roles have no direct access, while the server role has
+-- only the explicit privileges needed by the worker.
+do $
+begin
+  if has_table_privilege('anon', 'public.media_assets', 'select')
+     or has_table_privilege('authenticated', 'public.media_assets', 'select')
+     or has_table_privilege('anon', 'public.media_asset_targets', 'select')
+     or has_table_privilege('authenticated', 'public.media_asset_target_history', 'select') then
+    raise exception 'Browser roles unexpectedly have shared-media table access';
+  end if;
+  if not has_table_privilege('service_role', 'public.media_assets', 'select')
+     or not has_table_privilege('service_role', 'public.media_assets', 'insert')
+     or not has_table_privilege('service_role', 'public.media_asset_targets', 'update')
+     or not has_table_privilege('service_role', 'public.media_asset_target_history', 'insert') then
+    raise exception 'service_role is missing required shared-media privileges';
+  end if;
+  if has_function_privilege('anon', 'public.claim_due_media_asset_targets(integer,integer)', 'execute')
+     or has_function_privilege('authenticated', 'public.claim_due_media_asset_targets(integer,integer)', 'execute') then
+    raise exception 'Browser roles unexpectedly have worker RPC execution';
+  end if;
+end $;
+
+do $
 declare
   claimed_count integer;
   target_status text;
   history_count integer;
   recovered_count integer;
 begin
+  execute 'set role service_role';
   select count(*) into claimed_count
   from public.claim_due_media_asset_targets(5, 15);
+  execute 'reset role';
 
   if claimed_count <> 1 then
     raise exception 'Expected one target claim, got %', claimed_count;
