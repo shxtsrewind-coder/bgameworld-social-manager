@@ -20,4 +20,6 @@ create table public.content (
 );
 create role anon nologin;
 create role authenticated nologin;
-create role service_role nologin;
+create role service_role nologin bypassrls;
+grant usage on schema public, auth to anon, authenticated, service_role;
+grant select on public.social_accounts to service_role;
