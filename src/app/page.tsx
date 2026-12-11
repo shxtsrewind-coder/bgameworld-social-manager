@@ -429,6 +429,32 @@ export default function Dashboard() {
     }));
   }
 
+  // Resolve the workspace role independently of the selected Page. The Page list
+  // is needed to select a Page, so waiting for a selected Page to load the role
+  // creates a circular dependency on first visit.
+  useEffect(() => {
+    let active = true;
+
+    async function loadWorkspaceRole() {
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+
+      const { data: roleData } = await supabase
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (active && roleData && ["owner", "admin", "editor"].includes(roleData.role)) {
+        setApplicationRole(roleData.role as "owner" | "admin" | "editor");
+      }
+    }
+
+    void loadWorkspaceRole();
+    return () => { active = false; };
+  }, []);
+
   useEffect(() => {
     if (!isAdmin) return;
 
