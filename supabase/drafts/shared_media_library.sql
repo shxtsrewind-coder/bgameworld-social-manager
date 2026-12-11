@@ -54,9 +54,10 @@ create index if not exists media_assets_user_category_created_idx
 
 alter table public.media_assets enable row level security;
 
--- Keep access closed until the final multi-platform role and access model
--- is confirmed. The application currently uses a service-role server client
--- for its publishing worker; client-facing policies will be added separately.
+-- Explicitly close browser-role access even on projects with permissive
+-- default grants. Trusted server routes may read and manage asset metadata.
+revoke all on table public.media_assets from anon, authenticated;
+grant select, insert, update on table public.media_assets to service_role;
 
 alter table public.content
   add column if not exists media_asset_id uuid null;
