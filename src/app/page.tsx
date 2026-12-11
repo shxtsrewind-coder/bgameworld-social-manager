@@ -133,6 +133,10 @@ export default function Dashboard() {
   const [instagramLoading, setInstagramLoading] = useState(false);
   const [instagramSavingId, setInstagramSavingId] = useState("");
   const [instagramError, setInstagramError] = useState("");
+  const [youtubeConnected, setYoutubeConnected] = useState(false);
+  const [youtubeChannelTitle, setYoutubeChannelTitle] = useState("");
+  const [youtubeLoading, setYoutubeLoading] = useState(false);
+  const [youtubeError, setYoutubeError] = useState("");
   const [selectedSocialAccountId, setSelectedSocialAccountId] = useState("");
 
   const autoPilotRequestId = useRef(0);
@@ -337,6 +341,36 @@ export default function Dashboard() {
       setInstagramSavingId("");
     }
   }, [loadInstagramAccounts]);
+
+
+  const loadYoutubeConnection = useCallback(async () => {
+    setYoutubeLoading(true);
+    setYoutubeError("");
+
+    try {
+      const response = await fetch("/api/auth/youtube/status", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || "Could not check YouTube connection.");
+      }
+
+      setYoutubeConnected(Boolean(result.connected));
+      setYoutubeChannelTitle(result.channelTitle || "");
+    } catch (loadError) {
+      setYoutubeConnected(false);
+      setYoutubeChannelTitle("");
+      setYoutubeError(
+        loadError instanceof Error ? loadError.message : "Could not check YouTube connection."
+      );
+    } finally {
+      setYoutubeLoading(false);
+    }
+  }, []);
 
   const loadAutoPilotSettings = useCallback(async () => {
     if (!selectedSocialAccountId) return;
@@ -543,10 +577,11 @@ export default function Dashboard() {
       void checkFacebookConnection();
       void loadFacebookPages();
       void loadInstagramAccounts();
+      void loadYoutubeConnection();
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [isAdmin, checkFacebookConnection, loadFacebookPages, loadInstagramAccounts]);
+  }, [isAdmin, checkFacebookConnection, loadFacebookPages, loadInstagramAccounts, loadYoutubeConnection]);
 
   useEffect(() => {
     if (isAdmin && selectedSocialAccountId) void loadAutoPilotSettings();
@@ -1847,6 +1882,50 @@ const totalDailyPosts = categories.reduce((total, category) => {
                       )}
                       {instagramError && (
                         <p role="alert" className="mt-3 text-sm text-amber-300">{instagramError}</p>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5 md:col-span-2">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h3 className="font-semibold">YouTube Channel</h3>
+                          <p className="mt-1 text-sm text-slate-400">
+                            Connect your YouTube channel to prepare it for publishing from BGameWorld Social Manager.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={loadYoutubeConnection}
+                          disabled={youtubeLoading}
+                          className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold hover:bg-white/5 disabled:opacity-50"
+                        >
+                          {youtubeLoading ? "Checking..." : "Check YouTube"}
+                        </button>
+                      </div>
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          {youtubeLoading ? (
+                            <p className="text-sm text-slate-400">Checking your YouTube connection...</p>
+                          ) : youtubeConnected ? (
+                            <>
+                              <p className="font-medium">{youtubeChannelTitle || "YouTube channel"}</p>
+                              <p className="mt-1 text-xs text-emerald-400">Connection saved</p>
+                            </>
+                          ) : (
+                            <p className="text-sm text-slate-400">No YouTube channel connected yet.</p>
+                          )}
+                        </div>
+                        {!youtubeConnected && (
+                          <a
+                            href="/api/auth/youtube"
+                            className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500"
+                          >
+                            Connect YouTube
+                          </a>
+                        )}
+                      </div>
+                      {youtubeError && (
+                        <p role="alert" className="mt-3 text-sm text-amber-300">{youtubeError}</p>
                       )}
                     </div>
                   </div>
