@@ -107,13 +107,29 @@ export async function GET(request: Request) {
 
     const supabase = createAdminClient();
 
-    // This preview intentionally selects the single owner configuration.
-    // It works while Auto-Pilot is OFF and never writes to the database.
+    const socialAccountId = new URL(request.url).searchParams.get("socialAccountId");
+    if (!socialAccountId) {
+      return NextResponse.json({ success: false, error: "Choose a Facebook Page first." }, { status: 400 });
+    }
+
+    const { data: socialAccount, error: socialError } = await supabase
+      .from("social_accounts")
+      .select("id")
+      .eq("id", socialAccountId)
+      .eq("user_id", user.id)
+      .eq("platform", "facebook")
+      .eq("is_connected", true)
+      .maybeSingle();
+
+    if (socialError || !socialAccount) {
+      return NextResponse.json({ success: false, error: "That Facebook Page is not connected to this workspace." }, { status: 403 });
+    }
+
     const { data: settings, error: settingsError } = await supabase
       .from("auto_pilot_settings")
       .select("user_id, enabled, timezone, posting_start_time, posting_end_time")
       .eq("user_id", user.id)
-      .limit(1)
+      .eq("social_account_id", socialAccountId)
       .maybeSingle();
 
     if (settingsError || !settings) {
@@ -132,35 +148,18 @@ export async function GET(request: Request) {
 
     const userId = settings.user_id as string;
 
-    const [{ data: categorySettings, error: categoryError }, { data: socialAccount, error: socialError }] =
-      await Promise.all([
-        supabase
-          .from("auto_pilot_category_settings")
-          .select("category_id, posts_per_day, enabled")
-          .eq("user_id", userId)
-          .eq("enabled", true)
-          .gt("posts_per_day", 0),
-        supabase
-          .from("social_accounts")
-          .select("id")
-          .eq("user_id", userId)
-          .eq("platform", "facebook")
-          .eq("is_connected", true)
-          .limit(1)
-          .maybeSingle(),
-      ]);
+    const { data: categorySettings, error: categoryError } = await supabase
+      .from("auto_pilot_category_settings")
+      .select("category_id, posts_per_day, enabled")
+      .eq("user_id", userId)
+      .eq("social_account_id", socialAccountId)
+      .eq("enabled", true)
+      .gt("posts_per_day", 0);
 
-    if (categoryError || socialError) {
+    if (categoryError) {
       return NextResponse.json(
         { success: false, error: "Could not load category or Facebook account settings." },
         { status: 500 },
-      );
-    }
-
-    if (!socialAccount) {
-      return NextResponse.json(
-        { success: false, error: "No connected Facebook account was found." },
-        { status: 409 },
       );
     }
 
@@ -288,6 +287,7 @@ export async function GET(request: Request) {
         .from("content")
         .select("id, category_id, media_type, media_path, source_filename")
         .eq("user_id", userId)
+        .eq("social_account_id", socialAccountId)
         .eq("category_id", quota.category_id)
         .eq("status", "draft")
         .in("media_type", ["image", "video"])
