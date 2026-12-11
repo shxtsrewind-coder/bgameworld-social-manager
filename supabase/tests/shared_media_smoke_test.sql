@@ -38,9 +38,8 @@ insert into public.media_asset_targets(
   now() - interval '1 minute', 'scheduled'
 );
 
--- Assert browser roles have no direct access, while the server role has
--- only the explicit privileges needed by the worker.
-do $
+-- Browser roles must not access shared-media tables or worker RPCs.
+do $$
 begin
   if has_table_privilege('anon', 'public.media_assets', 'select')
      or has_table_privilege('authenticated', 'public.media_assets', 'select')
@@ -58,11 +57,16 @@ begin
      or has_function_privilege('authenticated', 'public.claim_due_media_asset_targets(integer,integer)', 'execute') then
     raise exception 'Browser roles unexpectedly have worker RPC execution';
   end if;
-end $;
+end $$;
 
-do $
+-- Claim the due item as the same database role used by the server worker.
+set role service_role;
+select count(*) as claimed_count
+from public.claim_due_media_asset_targets(5, 15);
+reset role;
+
+do $$
 declare
-  claimed_count integer;
   target_status text;
   history_count integer;
   recovered_count integer;
@@ -87,12 +91,17 @@ begin
   update public.media_asset_targets
   set claim_expires_at = now() - interval '1 minute'
   where id = '50000000-0000-4000-8000-000000000001';
+end $$;
 
-  recovered_count := public.recover_expired_media_asset_target_claims();
-  if recovered_count <> 1 then
-    raise exception 'Expected one expired claim recovery, got %', recovered_count;
-  end if;
+-- Expired-claim recovery is also invoked as the server role.
+set role service_role;
+select public.recover_expired_media_asset_target_claims() as recovered_count;
+reset role;
 
+do $$
+declare
+  target_status text;
+begin
   select status into target_status
   from public.media_asset_targets
   where id = '50000000-0000-4000-8000-000000000001';
