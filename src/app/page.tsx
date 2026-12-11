@@ -133,8 +133,8 @@ export default function Dashboard() {
   const [instagramLoading, setInstagramLoading] = useState(false);
   const [instagramSavingId, setInstagramSavingId] = useState("");
   const [instagramError, setInstagramError] = useState("");
-  const [youtubeConnected, setYoutubeConnected] = useState(false);
-  const [youtubeChannelTitle, setYoutubeChannelTitle] = useState("");
+  const [youtubeConnections, setYoutubeConnections] = useState<Array<{ channelId: string; channelTitle: string; connectedAt: string | null }>>([]);
+  const [youtubeDisconnectingId, setYoutubeDisconnectingId] = useState("");
   const [youtubeLoading, setYoutubeLoading] = useState(false);
   const [youtubeError, setYoutubeError] = useState("");
   const [selectedSocialAccountId, setSelectedSocialAccountId] = useState("");
@@ -346,31 +346,37 @@ export default function Dashboard() {
   const loadYoutubeConnection = useCallback(async () => {
     setYoutubeLoading(true);
     setYoutubeError("");
-
     try {
-      const response = await fetch("/api/auth/youtube/status", {
-        method: "GET",
-        credentials: "same-origin",
-        cache: "no-store",
-      });
+      const response = await fetch("/api/auth/youtube/status", { method: "GET", credentials: "same-origin", cache: "no-store" });
       const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.error || "Could not check YouTube connection.");
-      }
-
-      setYoutubeConnected(Boolean(result.connected));
-      setYoutubeChannelTitle(result.channelTitle || "");
+      if (!response.ok) throw new Error(result.error || "Could not check YouTube connections.");
+      setYoutubeConnections(Array.isArray(result.connections) ? result.connections : []);
     } catch (loadError) {
-      setYoutubeConnected(false);
-      setYoutubeChannelTitle("");
-      setYoutubeError(
-        loadError instanceof Error ? loadError.message : "Could not check YouTube connection."
-      );
+      setYoutubeError(loadError instanceof Error ? loadError.message : "Could not check YouTube connections.");
     } finally {
       setYoutubeLoading(false);
     }
   }, []);
+
+  const disconnectYoutube = useCallback(async (channelId: string) => {
+    if (!window.confirm("Disconnect this YouTube channel? Its content and publishing history will be kept.")) return;
+    setYoutubeDisconnectingId(channelId);
+    setYoutubeError("");
+    try {
+      const response = await fetch("/api/auth/youtube/status", {
+        method: "DELETE", headers: { "Content-Type": "application/json" },
+        credentials: "same-origin", cache: "no-store", body: JSON.stringify({ channelId }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not disconnect this YouTube channel.");
+      await loadYoutubeConnection();
+      setSuccess("YouTube channel disconnected. Its content and history were kept.");
+    } catch (disconnectError) {
+      setYoutubeError(disconnectError instanceof Error ? disconnectError.message : "Could not disconnect this YouTube channel.");
+    } finally {
+      setYoutubeDisconnectingId("");
+    }
+  }, [loadYoutubeConnection]);
 
   const loadAutoPilotSettings = useCallback(async () => {
     if (!selectedSocialAccountId) return;
@@ -1888,45 +1894,39 @@ const totalDailyPosts = categories.reduce((total, category) => {
                     <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5 md:col-span-2">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
-                          <h3 className="font-semibold">YouTube Channel</h3>
-                          <p className="mt-1 text-sm text-slate-400">
-                            Connect your YouTube channel to prepare it for publishing from BGameWorld Social Manager.
-                          </p>
+                          <h3 className="font-semibold">YouTube Channels</h3>
+                          <p className="mt-1 text-sm text-slate-400">Connect and manage multiple YouTube channels.</p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={loadYoutubeConnection}
-                          disabled={youtubeLoading}
-                          className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold hover:bg-white/5 disabled:opacity-50"
-                        >
-                          {youtubeLoading ? "Checking..." : "Check YouTube"}
-                        </button>
-                      </div>
-                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                          {youtubeLoading ? (
-                            <p className="text-sm text-slate-400">Checking your YouTube connection...</p>
-                          ) : youtubeConnected ? (
-                            <>
-                              <p className="font-medium">{youtubeChannelTitle || "YouTube channel"}</p>
-                              <p className="mt-1 text-xs text-emerald-400">Connection saved</p>
-                            </>
-                          ) : (
-                            <p className="text-sm text-slate-400">No YouTube channel connected yet.</p>
-                          )}
-                        </div>
-                        {!youtubeConnected && (
-                          <a
-                            href="/api/auth/youtube"
-                            className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500"
-                          >
-                            Connect YouTube
+                        <div className="flex flex-wrap gap-2">
+                          <button type="button" onClick={loadYoutubeConnection} disabled={youtubeLoading} className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold hover:bg-white/5 disabled:opacity-50">
+                            {youtubeLoading ? "Checking..." : "Refresh"}
+                          </button>
+                          <a href="/api/auth/youtube" className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500">
+                            + Connect another YouTube account
                           </a>
-                        )}
+                        </div>
                       </div>
-                      {youtubeError && (
-                        <p role="alert" className="mt-3 text-sm text-amber-300">{youtubeError}</p>
+                      {youtubeLoading && youtubeConnections.length === 0 ? (
+                        <p className="mt-4 text-sm text-slate-400">Loading connected channels...</p>
+                      ) : youtubeConnections.length === 0 ? (
+                        <p className="mt-4 text-sm text-slate-400">No YouTube channels connected yet.</p>
+                      ) : (
+                        <div className="mt-4 divide-y divide-white/10">
+                          {youtubeConnections.map((connection) => (
+                            <div key={connection.channelId} className="flex flex-wrap items-center justify-between gap-3 py-4">
+                              <div className="min-w-0">
+                                <p className="font-medium">{connection.channelTitle || "YouTube channel"}</p>
+                                <p className="mt-1 text-xs text-emerald-400">Connected</p>
+                                <p className="mt-1 text-xs text-slate-500">Channel ID: {connection.channelId}</p>
+                              </div>
+                              <button type="button" onClick={() => disconnectYoutube(connection.channelId)} disabled={Boolean(youtubeDisconnectingId)} className="rounded-lg border border-red-500/30 px-3 py-2 text-sm text-red-300 hover:bg-red-500/10 disabled:opacity-50">
+                                {youtubeDisconnectingId === connection.channelId ? "Disconnecting..." : "Disconnect"}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
                       )}
+                      {youtubeError && <p role="alert" className="mt-3 text-sm text-amber-300">{youtubeError}</p>}
                     </div>
                   </div>
                 )}
