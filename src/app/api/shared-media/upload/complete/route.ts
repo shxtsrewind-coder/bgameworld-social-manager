@@ -47,6 +47,13 @@ export async function POST(request: Request) {
     const assetId = typeof body?.assetId === "string" ? body.assetId : "";
     const filename = typeof body?.filename === "string" ? body.filename : "";
     const title = typeof body?.title === "string" ? body.title.trim().slice(0, 200) : "";
+    const folderId = typeof body?.folderId === "string" ? body.folderId : null;
+
+    if (folderId) {
+      if (!UUID_PATTERN.test(folderId)) return NextResponse.json({ error: "Invalid folder." }, { status: 400 });
+      const { data: folder, error: folderError } = await supabase.from("media_folders").select("id").eq("id", folderId).eq("user_id", user.id).maybeSingle();
+      if (folderError || !folder) return NextResponse.json({ error: "Selected folder was not found." }, { status: 404 });
+    }
 
     if (!UUID_PATTERN.test(assetId)) {
       return NextResponse.json({ error: "A valid upload ID is required." }, { status: 400 });
@@ -90,7 +97,7 @@ export async function POST(request: Request) {
 
     const { data: existing, error: existingError } = await admin
       .from("media_assets")
-      .select("id, storage_path, media_type, mime_type, file_size_bytes, original_filename, title")
+      .select("id, storage_path, media_type, mime_type, file_size_bytes, original_filename, title, folder_id")
       .eq("user_id", user.id)
       .eq("storage_bucket", SHARED_MEDIA_BUCKET)
       .eq("storage_path", storagePath)
@@ -107,6 +114,7 @@ export async function POST(request: Request) {
         id: assetId,
         user_id: user.id,
         category_id: null,
+        folder_id: folderId,
         storage_bucket: SHARED_MEDIA_BUCKET,
         storage_path: storagePath,
         media_type: details.mediaType,
@@ -115,7 +123,7 @@ export async function POST(request: Request) {
         original_filename: details.safeFilename,
         title: title || details.safeFilename.replace(/\.[^/.]+$/, ""),
       })
-      .select("id, storage_path, media_type, mime_type, file_size_bytes, original_filename, title")
+      .select("id, storage_path, media_type, mime_type, file_size_bytes, original_filename, title, folder_id")
       .single();
 
     if (insertError) throw insertError;
