@@ -194,7 +194,7 @@ export default function MediaLibraryPage() {
 
   async function deleteStanfordTestVideos() {
     const confirmed = window.confirm(
-      "Permanently delete the 15 uploaded Stanford Prison 2 test videos from Beta Homes? The campaign category will be kept. This cannot be undone."
+      "Permanently delete the 15 uploaded Stanford Prison 2 test videos from Beta Homes and delete the Stanford Prison 2 category if empty? Other Page media and queued content will not be targeted. This cannot be undone."
     );
     if (!confirmed) return;
 
@@ -211,7 +211,7 @@ export default function MediaLibraryPage() {
       if (!response.ok || !result.success) {
         throw new Error(result.error || "The test videos could not be deleted.");
       }
-      setCleanupResult(`Successfully deleted ${result.deleted} test videos. The Stanford Prison 2 category was preserved.`);
+      setCleanupResult(result.categoryDeleted ? `Deleted ${result.deleted} test videos and removed the empty Stanford Prison 2 category.` : result.warning || `Deleted ${result.deleted} test videos. The category was not removed because it may still contain content.`);
     } catch (cleanupError) {
       setCleanupError(cleanupError instanceof Error ? cleanupError.message : "Cleanup failed.");
     } finally {
@@ -770,7 +770,7 @@ export default function MediaLibraryPage() {
           <section className="mb-6 rounded-2xl border border-amber-700/50 bg-amber-950/20 p-6">
             <h2 className="text-base font-semibold text-amber-200">Test media cleanup</h2>
             <p className="mt-2 text-sm leading-6 text-slate-300">
-              This removes only the 15 Stanford Prison 2 test videos (Short01.mp4–Short15.mp4) uploaded to Beta Homes. The campaign category is preserved. Other Page media and queued content are not targeted.
+              This removes only the 15 Stanford Prison 2 test videos (Short01.mp4–Short15.mp4) uploaded to Beta Homes. The Stanford Prison 2 campaign category will also be deleted once it is empty. Other Page media and queued content are not targeted.
             </p>
             <button
               type="button"
