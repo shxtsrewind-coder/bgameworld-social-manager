@@ -1,0 +1,51 @@
+name: Validate shared-media SQL drafts
+
+on:
+  push:
+    branches: [feature/multi-facebook-pages]
+    paths:
+      - "supabase/drafts/**"
+      - "supabase/tests/**"
+      - ".github/workflows/validate-shared-media-sql.yml"
+  pull_request:
+    paths:
+      - "supabase/drafts/**"
+      - "supabase/tests/**"
+      - ".github/workflows/validate-shared-media-sql.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-smoke-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: media_sql_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d media_sql_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Create disposable baseline
+        run: psql "postgresql://postgres:postgres@localhost:5432/media_sql_test" -v ON_ERROR_STOP=1 -f supabase/tests/shared_media_test_baseline.sql
+
+      - name: Apply shared media draft
+        run: psql "postgresql://postgres:postgres@localhost:5432/media_sql_test" -v ON_ERROR_STOP=1 -f supabase/drafts/shared_media_library.sql
+
+      - name: Apply per-platform targets draft
+        run: psql "postgresql://postgres:postgres@localhost:5432/media_sql_test" -v ON_ERROR_STOP=1 -f supabase/drafts/media_asset_targets.sql
+
+      - name: Run ownership and worker smoke tests
+        run: psql "postgresql://postgres:postgres@localhost:5432/media_sql_test" -v ON_ERROR_STOP=1 -f supabase/tests/shared_media_smoke_test.sql
