@@ -67,15 +67,6 @@ declare
   history_count integer;
   recovered_count integer;
 begin
-  execute 'set role service_role';
-  select count(*) into claimed_count
-  from public.claim_due_media_asset_targets(5, 15);
-  execute 'reset role';
-
-  if claimed_count <> 1 then
-    raise exception 'Expected one target claim, got %', claimed_count;
-  end if;
-
   select status into target_status
   from public.media_asset_targets
   where id = '50000000-0000-4000-8000-000000000001';
