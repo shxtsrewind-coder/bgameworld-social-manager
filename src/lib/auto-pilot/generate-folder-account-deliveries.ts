@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { generateCaption } from "@/lib/ai/generate-caption";
+import { selectRotationMedia } from "./rotation-selection.mjs";
 
 type Setting = {
   id: string;
@@ -187,28 +188,12 @@ export async function generateFolderAccountDeliveries({
       const eligible = (media ?? []) as Media[];
       if (!eligible.length) { summary.skipped++; continue; }
 
-      const latestRotation = Math.max(1, ...history.map((row) => row.rotation_number));
-      const currentRotationRows = history.filter((row) => row.rotation_number === latestRotation);
-      const successfulIds = new Set(currentRotationRows.filter((row) => row.status === "published").map((row) => row.content_id));
-      const reservedIds = new Set(currentRotationRows.filter((row) =>
-        ["scheduled", "processing", "uncertain"].includes(row.status),
-      ).map((row) => row.content_id));
-
-      let rotation = latestRotation;
-      let available = eligible.filter((item) => !successfulIds.has(item.id) && !reservedIds.has(item.id));
-      // A new cycle starts only when every currently eligible item succeeded.
-      if (!available.length && eligible.every((item) => successfulIds.has(item.id))) {
-        rotation = latestRotation + 1;
-        available = eligible;
-      }
-
-      const selected: Media[] = [];
-      for (const item of available) {
-        if (item.media_type === "video" && selected.filter((x) => x.media_type === "video").length < remainingVideos) selected.push(item);
-        if (item.media_type === "image" && selected.filter((x) => x.media_type === "image").length < remainingImages) selected.push(item);
-        if (selected.filter((x) => x.media_type === "video").length >= remainingVideos &&
-            selected.filter((x) => x.media_type === "image").length >= remainingImages) break;
-      }
+      const { rotation, selected } = selectRotationMedia({
+        eligible,
+        history,
+        remainingVideos,
+        remainingImages,
+      });
 
       for (const item of selected) {
         await renewSchedulerLock();
