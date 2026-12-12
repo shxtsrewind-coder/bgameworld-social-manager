@@ -73,7 +73,7 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: "Provide a valid folder/account settings list." }, { status: 400 });
     }
 
-    const rows = body.settings.map((item: Record<string, unknown>) => {
+    const rows: Array<{ user_id: string; category_id: string; social_account_id: string; daily_videos: number; daily_images: number; posting_time: string; timezone: string; enabled: boolean }> = body.settings.map((item: Record<string, unknown>) => {
       const dailyVideos = Number(item.dailyVideos);
       const dailyImages = Number(item.dailyImages);
       const postingTime = String(item.postingTime ?? "");
