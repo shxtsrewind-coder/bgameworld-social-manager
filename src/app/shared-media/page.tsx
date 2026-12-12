@@ -5,7 +5,7 @@ import type { ChangeEvent } from "react";
 import * as tus from "tus-js-client";
 import { createClient } from "@/lib/supabase/client";
 
-type UploadItem = { id: string; file: File; progress: number; status: "ready" | "uploading" | "complete" | "failed"; message: string };
+type UploadItem = { id: string; file: File; folderId: string | null; progress: number; status: "ready" | "uploading" | "complete" | "failed"; message: string };
 type Folder = { id: string; parent_id: string | null; name: string };
 type Account = { id: string; platform: string; account_name: string; is_connected: boolean };
 type Assignment = { folder_id: string; social_account_id: string; enabled: boolean };
@@ -24,11 +24,8 @@ export default function SharedMediaPage() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [folders, setFolders] = useState<Folder[]>([]);
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [selectedFolder, setSelectedFolder] = useState("");
   const [newFolderName, setNewFolderName] = useState("");
-  const [selectedAccounts, setSelectedAccounts] = useState<string[]>([]);
   const [folderBusy, setFolderBusy] = useState(false);
 
   async function loadFolders() {
@@ -36,8 +33,6 @@ export default function SharedMediaPage() {
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Could not load folders.");
     setFolders(result.folders || []);
-    setAccounts(result.accounts || []);
-    setAssignments(result.assignments || []);
   }
   async function loadAssets() {
     const response = await fetch("/api/shared-media/assets", { credentials: "same-origin" });
@@ -61,22 +56,8 @@ export default function SharedMediaPage() {
       setNewFolderName("");
       await loadFolders();
       setSelectedFolder(result.folder.id);
-      setSelectedAccounts([]);
-      setNotice("Folder created. Select its social accounts and save.");
+      setNotice("Folder created. You can now upload content into it.");
     } catch (e) { setError(e instanceof Error ? e.message : "Could not create folder."); }
-    finally { setFolderBusy(false); }
-  }
-
-  async function saveAssignments() {
-    if (!selectedFolder || folderBusy) return;
-    setFolderBusy(true); setError(""); setNotice("");
-    try {
-      const response = await fetch("/api/media-folders", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ folderId: selectedFolder, accountIds: selectedAccounts }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Could not save account assignments.");
-      await loadFolders();
-      setNotice("Folder accounts saved.");
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not save assignments."); }
     finally { setFolderBusy(false); }
   }
 
@@ -97,16 +78,37 @@ export default function SharedMediaPage() {
   function update(id: string, changes: Partial<UploadItem>) {
     setItems((current) => current.map((item) => item.id === id ? { ...item, ...changes } : item));
   }
-  function selectFiles(event: ChangeEvent<HTMLInputElement>) {
+  async function selectFiles(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files || []);
     event.target.value = "";
     setError(""); setNotice("");
+    if (!files.length) return;
+    const relative = (files[0] as File & { webkitRelativePath?: string }).webkitRelativePath || "";
+    const folderName = relative.split("/")[0]?.trim();
+    let folderId: string | null = null;
+    if (folderName) {
+      try {
+        const existing = folders.find((folder) => folder.name.toLowerCase() === folderName.toLowerCase() && folder.parent_id === null);
+        if (existing) folderId = existing.id;
+        else {
+          const response = await fetch("/api/media-folders", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: folderName }) });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || "Could not create the uploaded folder.");
+          folderId = result.folder.id;
+          await loadFolders();
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Could not prepare the folder upload.");
+        return;
+      }
+    }
     const additions: UploadItem[] = files.map((file) => {
       const supported = ALLOWED_EXTENSIONS.some((ext) => file.name.toLowerCase().endsWith(ext));
       const tooLarge = file.size > MAX_FILE_SIZE;
-      return { id: crypto.randomUUID(), file, progress: 0, status: "ready", message: !supported ? "Unsupported file type" : tooLarge ? "File exceeds 50 MB" : "Ready to upload" };
+      return { id: crypto.randomUUID(), file, folderId, progress: 0, status: "ready", message: !supported ? "Unsupported file type" : tooLarge ? "File exceeds 50 MB" : folderName ? "Ready · " + folderName : "Ready to upload" };
     });
     setItems((current) => [...current, ...additions]);
+    if (folderId) setNotice("Folder " + folderName + " selected. Files will be stored there; no social accounts are linked.");
   }
   async function freshAccessToken() {
     const { data: { session }, error: sessionError } = await supabase.auth.getSession();
@@ -140,7 +142,7 @@ export default function SharedMediaPage() {
       });
       upload.findPreviousUploads().then((previous) => { if (previous.length) upload.resumeFromPreviousUpload(previous[0]); upload.start(); }).catch(reject);
     });
-    const completeResponse = await fetch("/api/shared-media/upload/complete", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ assetId: init.assetId, filename: item.file.name }) });
+    const completeResponse = await fetch("/api/shared-media/upload/complete", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ assetId: init.assetId, filename: item.file.name, folderId: item.folderId }) });
     const complete = await completeResponse.json();
     if (!completeResponse.ok) throw new Error(complete.error || "Uploaded, but library registration failed.");
   }
@@ -166,12 +168,12 @@ export default function SharedMediaPage() {
       <div className="mb-8">
         <p className="text-sm font-medium uppercase tracking-[0.22em] text-emerald-400">Content workspace</p>
         <h1 className="mt-2 text-3xl font-semibold tracking-tight">Shared media library</h1>
-        <p className="mt-2 max-w-2xl text-sm text-white/60">Upload media once, organize existing files into category folders, then choose which connected accounts receive each folder.</p>
+        <p className="mt-2 max-w-2xl text-sm text-white/60">Upload and store your content in folders. This library is independent of your social accounts.</p>
       </div>
 
       <section className="mb-6 rounded-2xl border border-white/10 bg-white/[0.03] p-6">
-        <h2 className="text-lg font-medium">1. Organize existing media</h2>
-        <p className="mt-1 text-sm text-white/55">Create a category folder, assign its accounts, then select files already in your library.</p>
+        <h2 className="text-lg font-medium">Your saved folders</h2>
+        <p className="mt-1 text-sm text-white/55">Create folders or upload a folder from your computer. Account connections are managed separately.</p>
         <div className="mt-4 flex flex-col gap-3 sm:flex-row">
           <input value={newFolderName} onChange={(e) => setNewFolderName(e.target.value)} placeholder="e.g. Mr. Bean - Puzzle" className="min-w-0 flex-1 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white" />
           <button type="button" onClick={createFolder} disabled={folderBusy || !newFolderName.trim()} className="rounded-xl border border-white/15 px-4 py-2 text-sm disabled:opacity-40">{folderBusy ? "Working…" : "Create folder"}</button>
@@ -201,12 +203,12 @@ export default function SharedMediaPage() {
       </section>
 
       <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-6">
-        <h2 className="text-lg font-medium">2. Upload files</h2>
-        <p className="mt-1 text-sm text-white/55">New media can only be uploaded here. Uploaded files appear in Existing media above, ready to be organized.</p>
+        <h2 className="text-lg font-medium">Upload a folder</h2>
+        <p className="mt-1 text-sm text-white/55">New media is stored in the selected folder. It is not assigned to any social account.</p>
         <div className="mt-4 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
           <p className="text-xs text-white/45">MP4, MOV, M4V, JPG, PNG, WEBP, GIF, HEIC or AVIF · Maximum 50 MB per file</p>
-          <button type="button" onClick={() => inputRef.current?.click()} disabled={busy} className="rounded-xl border border-white/15 px-4 py-2.5 text-sm font-medium hover:bg-white/10 disabled:opacity-50">Choose files</button>
-          <input ref={inputRef} type="file" multiple accept={ALLOWED_EXTENSIONS.join(",")} onChange={selectFiles} className="hidden" />
+          <button type="button" onClick={() => inputRef.current?.click()} disabled={busy} className="rounded-xl border border-white/15 px-4 py-2.5 text-sm font-medium hover:bg-white/10 disabled:opacity-50">Choose folder</button>
+          <input ref={inputRef} type="file" multiple accept={ALLOWED_EXTENSIONS.join(",")} onChange={selectFiles} className="hidden" {...({ webkitdirectory: "", directory: "" } as Record<string, string>)} />
         </div>
         {items.length > 0 && <div className="mt-6 space-y-3">{items.map((item) => <div key={item.id} className="rounded-xl border border-white/10 bg-black/20 p-4"><div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center"><div className="min-w-0"><p className="truncate text-sm font-medium">{item.file.name}</p><p className="mt-1 text-xs text-white/45">{(item.file.size / (1024 * 1024)).toFixed(2)} MB · {item.message}</p></div><span className={`text-xs font-medium ${item.status === "complete" ? "text-emerald-400" : item.status === "failed" ? "text-red-400" : "text-white/55"}`}>{item.status === "complete" ? "Saved" : item.status === "uploading" ? `${item.progress}%` : item.status}</span></div>{item.status === "uploading" && <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-emerald-400 transition-all" style={{ width: `${item.progress}%` }} /></div>}</div>)}</div>}
         <div className="mt-6 flex flex-col items-start justify-between gap-3 border-t border-white/10 pt-5 sm:flex-row sm:items-center"><p className="text-xs text-white/45">{items.length} selected · {items.filter((i) => i.status === "ready" || i.status === "failed").length} ready to upload</p><button type="button" onClick={startUploads} disabled={busy || !items.some((i) => i.status === "ready" || i.status === "failed")} className="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-black disabled:cursor-not-allowed disabled:opacity-40">{busy ? "Uploading…" : "Upload to shared library"}</button></div>
