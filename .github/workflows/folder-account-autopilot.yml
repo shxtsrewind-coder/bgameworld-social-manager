@@ -14,8 +14,7 @@ concurrency:
 
 jobs:
   trigger:
-    # Safe by default: enable only after the new workflow is tested and explicitly activated.
-    if: ${{ vars.FOLDER_ACCOUNT_AUTOPILOT_ENABLED == 'true' }}
+    # Runs every five minutes on the default branch; skips safely until secrets are configured.
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
