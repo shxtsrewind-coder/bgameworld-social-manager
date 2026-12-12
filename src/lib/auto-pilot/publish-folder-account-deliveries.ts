@@ -118,7 +118,7 @@ export async function publishFolderAccountDeliveries({
           socialAccountId: delivery.social_account_id,
           title: content.title || "BGameWorld video",
           description: caption || content.description || "",
-          privacyStatus: "private",
+          privacyStatus: "public",
         });
         platformPostId = result.videoId;
       } else {
