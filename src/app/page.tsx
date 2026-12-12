@@ -88,7 +88,7 @@ export default function Dashboard() {
   const [applicationRole, setApplicationRole] = useState<"owner" | "admin" | "editor" | null>(null);
   const isAdmin = applicationRole === "owner" || applicationRole === "admin";
   const visibleNavigation = navigation.filter((item) =>
-    isAdmin || (item.name !== "Auto-Pilot" && item.name !== "Social accounts")
+    item.name === "Auto-Pilot" || isAdmin || item.name !== "Social accounts"
   );
 
   const [posts, setPosts] = useState<Post[]>([]);
@@ -1152,6 +1152,10 @@ const totalDailyPosts = categories.reduce((total, category) => {
                 onClick={() => {
                   if (item.name === "Upload media") {
                     window.location.href = "/media-library";
+                    return;
+                  }
+                  if (item.name === "Auto-Pilot") {
+                    window.location.href = "/auto-pilot";
                     return;
                   }
                   setActivePage(item.name);
