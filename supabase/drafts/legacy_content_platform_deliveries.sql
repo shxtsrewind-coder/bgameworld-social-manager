@@ -9,7 +9,7 @@
 --
 -- Before promotion to a numbered migration:
 --   1. Review against the deployed schema and role model.
---   2. Add/verify atomic claim RPCs and lease recovery.
+--   2. Review the included atomic claim RPCs and lease recovery.
 --   3. Test on a disposable Supabase database.
 --   4. Verify platform account identity and media eligibility.
 --
@@ -136,5 +136,104 @@ revoke all on table public.content_platform_delivery_history from anon, authenti
 grant select, insert, update, delete on table public.content_platform_deliveries to service_role;
 grant select, insert, update, delete on table public.content_platform_delivery_history to service_role;
 grant usage, select on sequence public.content_platform_delivery_history_id_seq to service_role;
+
+-- Atomically claim only due, connected Instagram/YouTube deliveries whose
+-- original content still has a usable stored media path. This does not require
+-- content.status='draft': Facebook may already have published the same item.
+create or replace function public.claim_due_content_platform_deliveries(
+  p_batch_size integer default 5,
+  p_lease_seconds integer default 300
+)
+returns setof public.content_platform_deliveries
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+begin
+  if p_batch_size < 1 or p_batch_size > 50
+     or p_lease_seconds < 30 or p_lease_seconds > 1800 then
+    raise exception 'Invalid delivery claim parameters';
+  end if;
+
+  return query
+  with candidates as (
+    select d.id
+    from public.content_platform_deliveries d
+    join public.content c
+      on c.id = d.content_id
+     and c.user_id = d.user_id
+    join public.social_accounts sa
+      on sa.id = d.social_account_id
+     and sa.user_id = d.user_id
+    where d.status in ('ready', 'scheduled')
+      and d.scheduled_at is not null
+      and d.scheduled_at <= pg_catalog.now()
+      and sa.is_connected = true
+      and sa.platform in ('instagram', 'youtube')
+      and c.media_path is not null
+      and c.media_type in ('image', 'video')
+    order by d.scheduled_at asc, d.created_at asc
+    for update of d skip locked
+    limit p_batch_size
+  )
+  update public.content_platform_deliveries d
+  set status = 'processing',
+      attempts = d.attempts + 1,
+      last_attempt_at = pg_catalog.now(),
+      claim_token = gen_random_uuid(),
+      claim_expires_at = pg_catalog.now()
+        + pg_catalog.make_interval(secs => p_lease_seconds),
+      updated_at = pg_catalog.now()
+  from candidates
+  where d.id = candidates.id
+  returning d.*;
+end;
+$function$;
+
+-- Expired in-flight attempts become uncertain, never automatically retried:
+-- the platform may have accepted an upload before the worker lost its lease.
+create or replace function public.recover_expired_content_platform_deliveries()
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_recovered integer := 0;
+begin
+  with expired as (
+    update public.content_platform_deliveries d
+    set status = 'uncertain',
+        claim_token = null,
+        claim_expires_at = null,
+        last_error = 'Publishing lease expired; reconcile the platform before retrying.',
+        updated_at = pg_catalog.now()
+    where d.status = 'processing'
+      and d.claim_expires_at < pg_catalog.now()
+    returning d.id, d.user_id
+  ),
+  history_rows as (
+    insert into public.content_platform_delivery_history (
+      delivery_id, user_id, event, details
+    )
+    select e.id, e.user_id, 'marked_uncertain',
+      '{"reason":"expired_lease"}'::jsonb
+    from expired e
+    returning id
+  )
+  select count(*)::integer into v_recovered from expired;
+
+  return v_recovered;
+end;
+$function$;
+
+revoke all on function public.claim_due_content_platform_deliveries(integer,integer)
+  from public, anon, authenticated;
+revoke all on function public.recover_expired_content_platform_deliveries()
+  from public, anon, authenticated;
+grant execute on function public.claim_due_content_platform_deliveries(integer,integer)
+  to service_role;
+grant execute on function public.recover_expired_content_platform_deliveries()
+  to service_role;
 
 commit;
