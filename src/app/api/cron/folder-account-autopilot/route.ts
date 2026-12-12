@@ -22,9 +22,9 @@ export async function GET(request: Request) {
         const scheduling = await generateFolderAccountDeliveries({ supabase });
         console.info("Folder/account Auto-Pilot scheduling completed:", scheduling);
 
-        // Keep each invocation deliberately small. The next five-minute
-        // scheduler tick will claim the next due batch.
-        const publishing = await publishFolderAccountDeliveries({ supabase, batchSize: 1 });
+        // Keep each invocation capped at five per invocation to keep the run bounded.
+        // Remaining due deliveries are picked up on the next scheduler tick.
+        const publishing = await publishFolderAccountDeliveries({ supabase, batchSize: 5 });
         console.info("Folder/account Auto-Pilot publishing completed:", publishing);
       } catch (error) {
         console.error("Folder/account Auto-Pilot run failed:", error);
