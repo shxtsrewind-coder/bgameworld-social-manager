@@ -464,7 +464,7 @@ for each row execute function public.sync_media_folder_to_content_category();
 
 revoke all on function public.sync_media_folder_to_content_category() from public, anon, authenticated;
 
-create or replace function public.sync_shared_media_asset_to_content()
+create or replace function public.prepare_shared_media_asset_category()
 returns trigger
 language plpgsql
 security definer
@@ -482,35 +482,57 @@ begin
   else
     new.category_id := null;
   end if;
-
-  insert into public.content (
-    user_id, category_id, title, media_type, media_path,
-    source_filename, status, social_account_id, media_asset_id
-  ) values (
-    new.user_id, new.category_id,
-    coalesce(nullif(new.title, ''), nullif(new.original_filename, ''), 'Untitled media'),
-    new.media_type, new.storage_path,
-    new.original_filename, 'ready', null, new.id
-  )
-  on conflict (media_asset_id) where media_asset_id is not null
-  do update set
-    category_id = excluded.category_id,
-    title = excluded.title,
-    media_type = excluded.media_type,
-    media_path = excluded.media_path,
-    source_filename = excluded.source_filename,
-    status = case when public.content.status = 'archived' then 'ready' else public.content.status end,
-    updated_at = pg_catalog.now();
-
   return new;
 end;
 $function$;
 
+create or replace function public.sync_shared_media_asset_to_content()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+begin
+  if new.folder_id is not null then
+    insert into public.content (
+      user_id, category_id, title, media_type, media_path,
+      source_filename, status, social_account_id, media_asset_id
+    ) values (
+      new.user_id, new.folder_id,
+      coalesce(nullif(new.title, ''), nullif(new.original_filename, ''), 'Untitled media'),
+      new.media_type, new.storage_path,
+      new.original_filename, 'ready', null, new.id
+    )
+    on conflict (media_asset_id) where media_asset_id is not null
+    do update set
+      category_id = excluded.category_id,
+      title = excluded.title,
+      media_type = excluded.media_type,
+      media_path = excluded.media_path,
+      source_filename = excluded.source_filename,
+      status = case when public.content.status = 'archived' then 'ready' else public.content.status end,
+      updated_at = pg_catalog.now();
+  else
+    update public.content set category_id = null, updated_at = pg_catalog.now()
+    where media_asset_id = new.id and user_id = new.user_id;
+  end if;
+  return new;
+end;
+$function$;
+
+drop trigger if exists media_assets_prepare_category on public.media_assets;
+create trigger media_assets_prepare_category
+before insert or update of folder_id, user_id on public.media_assets
+for each row execute function public.prepare_shared_media_asset_category();
+
 drop trigger if exists media_assets_sync_content on public.media_assets;
 create trigger media_assets_sync_content
-before insert or update of folder_id, category_id, title, media_type, storage_path, original_filename
+after insert or update of folder_id, category_id, title, media_type, storage_path, original_filename
 on public.media_assets
 for each row execute function public.sync_shared_media_asset_to_content();
+
+revoke all on function public.prepare_shared_media_asset_category() from public, anon, authenticated;
+revoke all on function public.sync_shared_media_asset_to_content() from public, anon, authenticated;
 
 -- Backfill content metadata for existing uploaded assets without copying files.
 update public.media_assets
