@@ -1,0 +1,49 @@
+name: Folder Account Auto-Pilot Scheduler
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: folder-account-autopilot-scheduler
+  cancel-in-progress: false
+
+jobs:
+  trigger:
+    # Safe by default: enable only after the new workflow is tested and explicitly activated.
+    if: ${{ vars.FOLDER_ACCOUNT_AUTOPILOT_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check scheduler configuration
+        id: config
+        env:
+          AUTOPILOT_CRON_URL: ${{ secrets.AUTOPILOT_CRON_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$AUTOPILOT_CRON_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Scheduler secrets are not configured; safely skipping."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Trigger Auto-Pilot endpoint
+        if: steps.config.outputs.configured == 'true'
+        env:
+          AUTOPILOT_CRON_URL: ${{ secrets.AUTOPILOT_CRON_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          case "$AUTOPILOT_CRON_URL" in
+            https://*) ;;
+            *) echo "AUTOPILOT_CRON_URL must use HTTPS."; exit 1 ;;
+          esac
+          curl --fail-with-body --silent --show-error \
+            --max-time 60 \
+            --request GET \
+            --header "Authorization: Bearer $CRON_SECRET" \
+            "$AUTOPILOT_CRON_URL"
