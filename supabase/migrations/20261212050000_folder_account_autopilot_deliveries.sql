@@ -442,6 +442,28 @@ create unique index if not exists content_media_asset_id_unique
   on public.content (media_asset_id)
   where media_asset_id is not null;
 
+create or replace function public.sync_media_folder_to_content_category()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $
+begin
+  insert into public.content_categories (id, user_id, name)
+  values (new.id, new.user_id, new.name)
+  on conflict (id) do update
+    set user_id = excluded.user_id, name = excluded.name;
+  return new;
+end;
+$;
+
+drop trigger if exists media_folders_sync_content_category on public.media_folders;
+create trigger media_folders_sync_content_category
+after insert or update of name, user_id on public.media_folders
+for each row execute function public.sync_media_folder_to_content_category();
+
+revoke all on function public.sync_media_folder_to_content_category() from public, anon, authenticated;
+
 create or replace function public.sync_shared_media_asset_to_content()
 returns trigger
 language plpgsql
