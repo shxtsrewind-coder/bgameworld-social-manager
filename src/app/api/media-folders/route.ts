@@ -17,15 +17,20 @@ export async function GET() {
     if (!user) return NextResponse.json({ error: "Please sign in first." }, { status: 401 });
     if (!(await userHasPermission(supabase, user.id, "upload_media"))) return NextResponse.json({ error: "You do not have permission to manage folders." }, { status: 403 });
     const admin = createAdminClient();
-    const [{ data: folders, error: folderError }, { data: accounts, error: accountError }, { data: assignments, error: assignmentError }] = await Promise.all([
+    const [{ data: folders, error: folderError }, { data: legacyFolders, error: legacyFolderError }, { data: accounts, error: accountError }, { data: assignments, error: assignmentError }] = await Promise.all([
       admin.from("media_folders").select("id,parent_id,name,created_at").eq("user_id", user.id).order("name"),
+      admin.from("content_categories").select("id,name,user_id,created_at").or(`user_id.eq.${user.id},user_id.is.null`).order("name"),
       admin.from("social_accounts").select("id,platform,account_name,is_connected").eq("user_id", user.id).eq("is_connected", true).in("platform", ["facebook","instagram","youtube"]).order("platform"),
       admin.from("folder_account_autopilot_settings").select("id,category_id,social_account_id,enabled,daily_videos,daily_images,posting_time,timezone").eq("user_id", user.id),
     ]);
     if (folderError) throw folderError;
+    if (legacyFolderError) throw legacyFolderError;
     if (accountError) throw accountError;
     if (assignmentError) throw assignmentError;
-    return NextResponse.json({ folders: folders ?? [], accounts: accounts ?? [], assignments: (assignments ?? []).map((item) => ({ ...item, folder_id: item.category_id })) });
+    const combinedFolders = (legacyFolders ?? []).map((item) => ({ id: item.id, parent_id: null, name: item.name, created_at: item.created_at, source: "category" }));
+    const seen = new Set(combinedFolders.map((item) => item.id));
+    for (const item of folders ?? []) if (!seen.has(item.id)) combinedFolders.push({ ...item, source: "shared" });
+    return NextResponse.json({ folders: combinedFolders, accounts: accounts ?? [], assignments: (assignments ?? []).map((item) => ({ ...item, folder_id: item.category_id })) });
   } catch (error) {
     console.error("Folder listing failed:", error);
     return NextResponse.json({ error: error instanceof Error ? error.message : "Could not load folders and connected accounts." }, { status: 500 });
@@ -71,8 +76,14 @@ export async function PUT(request: Request) {
     const folderId = body?.folderId, accountIds = body?.accountIds;
     if (typeof folderId !== "string" || !UUID.test(folderId) || !Array.isArray(accountIds) || accountIds.some((id: unknown) => typeof id !== "string" || !UUID.test(id)) || new Set(accountIds).size !== accountIds.length) return NextResponse.json({ error: "Choose a folder and valid connected accounts." }, { status: 400 });
     const admin = createAdminClient();
-    const { data: folder, error: folderError } = await admin.from("media_folders").select("id").eq("id", folderId).eq("user_id", user.id).maybeSingle();
-    if (folderError || !folder) return NextResponse.json({ error: "Folder was not found." }, { status: 404 });
+    const [{ data: folder, error: folderError }, { data: category, error: categoryError }] = await Promise.all([
+      admin.from("media_folders").select("id").eq("id", folderId).eq("user_id", user.id).maybeSingle(),
+      admin.from("content_categories").select("id,name,user_id").eq("id", folderId).or(`user_id.eq.${user.id},user_id.is.null`).maybeSingle(),
+    ]);
+    if (folderError) throw folderError;
+    if (categoryError) throw categoryError;
+    const folderExists = Boolean(folder || (category && (category.user_id === user.id || ["Mr Bean", "Puzzle"].includes(category.name))));
+    if (!folderExists) return NextResponse.json({ error: "Folder was not found." }, { status: 404 });
     if (accountIds.length) {
       const { data: validAccounts, error } = await admin.from("social_accounts").select("id").eq("user_id", user.id).eq("is_connected", true).in("platform", ["facebook","instagram","youtube"]).in("id", accountIds);
       if (error) throw error;
