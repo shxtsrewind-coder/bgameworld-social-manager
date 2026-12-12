@@ -214,19 +214,27 @@ export async function publishYouTubeContent({
     throw new YouTubePublishError(`Unsupported YouTube video format: ${extension}.`);
   }
 
-  const { data: media, error: mediaError } = await supabase.storage
+  // Stream from Supabase Storage to YouTube; never buffer the video in memory.
+  const { data: signed, error: signedUrlError } = await supabase.storage
     .from(BUCKET)
-    .download(content.media_path);
+    .createSignedUrl(content.media_path, 60 * 60);
 
-  if (mediaError || !media) {
-    throw new YouTubePublishError(
-      "The original video could not be retrieved from storage.",
-      { retryable: true },
-    );
+  if (signedUrlError || !signed?.signedUrl) {
+    throw new YouTubePublishError("Could not create a temporary video URL from storage.", { retryable: true });
   }
 
-  if (media.size === 0 || media.size > MAX_VIDEO_BYTES) {
-    throw new YouTubePublishError("The video is empty or exceeds the 256MB safety limit.");
+  let headResponse: Response;
+  try {
+    headResponse = await fetch(signed.signedUrl, { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(20000) });
+  } catch {
+    throw new YouTubePublishError("Could not inspect the original video in storage.", { retryable: true });
+  }
+  const mediaSize = Number(headResponse.headers.get("content-length") || 0);
+  if (!headResponse.ok || !Number.isSafeInteger(mediaSize) || mediaSize <= 0) {
+    throw new YouTubePublishError("Storage did not provide a valid video size; upload was not started.", { retryable: true });
+  }
+  if (mediaSize > MAX_VIDEO_BYTES) {
+    throw new YouTubePublishError("The video exceeds the 256MB safety limit.");
   }
 
   const finalTitle = (title?.trim() || content.title?.trim() || "BGameWorld video")
@@ -270,7 +278,7 @@ export async function publishYouTubeContent({
         headers: {
           Authorization: `Bearer ${accessToken}`,
           "Content-Type": "application/json; charset=UTF-8",
-          "X-Upload-Content-Length": String(media.size),
+          "X-Upload-Content-Length": String(mediaSize),
           "X-Upload-Content-Type": mimeType,
         },
         body: JSON.stringify(metadata),
@@ -301,18 +309,26 @@ export async function publishYouTubeContent({
     );
   }
 
+  let mediaResponse: Response;
+  try {
+    mediaResponse = await fetch(signed.signedUrl, { cache: "no-store", signal: AbortSignal.timeout(30000) });
+  } catch {
+    throw new YouTubePublishError("Could not open the original video stream from storage.", { retryable: true });
+  }
+  if (!mediaResponse.ok || !mediaResponse.body) {
+    throw new YouTubePublishError("Could not stream the original video from storage.", { retryable: true });
+  }
+
   let uploadResponse: Response;
   try {
     uploadResponse = await fetch(uploadUrl, {
       method: "PUT",
-      headers: {
-        "Content-Type": mimeType,
-        "Content-Length": String(media.size),
-      },
-      body: await media.arrayBuffer(),
+      headers: { "Content-Type": mimeType, "Content-Length": String(mediaSize) },
+      body: mediaResponse.body,
+      duplex: "half",
       cache: "no-store",
       signal: AbortSignal.timeout(180000),
-    });
+    } as RequestInit & { duplex: "half" });
   } catch {
     throw new YouTubePublishError(
       "The upload connection ended before confirmation. Check YouTube Studio before retrying.",
