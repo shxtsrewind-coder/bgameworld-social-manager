@@ -85,7 +85,7 @@ export async function PUT(request: Request) {
     const folderExists = Boolean(folder || (category && (category.user_id === user.id || ["Mr Bean", "Puzzle"].includes(category.name))));
     if (!folderExists) return NextResponse.json({ error: "Folder was not found." }, { status: 404 });
     if (accountIds.length) {
-      const { data: validAccounts, error } = await admin.from("social_accounts").select("id").eq("user_id", user.id).eq("is_connected", true).in("platform", ["facebook","instagram","youtube"]).in("id", accountIds);
+      const { data: validAccounts, error } = await admin.from("social_accounts").select("id,platform").eq("user_id", user.id).eq("is_connected", true).in("platform", ["facebook","instagram","youtube"]).in("id", accountIds);
       if (error) throw error;
       if ((validAccounts ?? []).length !== accountIds.length) return NextResponse.json({ error: "One or more selected accounts are not connected to this workspace." }, { status: 400 });
     }
