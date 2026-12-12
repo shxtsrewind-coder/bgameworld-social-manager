@@ -9,6 +9,7 @@ type UploadItem = { id: string; file: File; folderId: string | null; progress: n
 type Folder = { id: string; parent_id: string | null; name: string };
 type Account = { id: string; platform: string; account_name: string; is_connected: boolean };
 type Assignment = { folder_id: string; social_account_id: string; enabled: boolean };
+type Account = { id: string; platform: string; account_name: string; is_connected: boolean };
 type Asset = { id: string; original_filename: string; title: string | null; media_type: string; mime_type: string; file_size_bytes: number; folder_id: string | null; previewUrl: string | null };
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
@@ -24,8 +25,10 @@ export default function SharedMediaPage() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [folders, setFolders] = useState<Folder[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [assignments, setAssignments] = useState<Assignment[]>([]);
+  const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [selectedFolder, setSelectedFolder] = useState("");
-  const [newFolderName, setNewFolderName] = useState("");
   const [folderBusy, setFolderBusy] = useState(false);
 
   async function loadFolders() {
@@ -33,6 +36,9 @@ export default function SharedMediaPage() {
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Could not load folders.");
     setFolders(result.folders || []);
+    setAccounts(result.accounts || []);
+    setAssignments(result.assignments || []);
+    if (selectedFolder) setSelectedAccountIds((result.assignments || []).filter((a: Assignment) => a.folder_id === selectedFolder && a.enabled).map((a: Assignment) => a.social_account_id));
   }
   async function loadAssets() {
     const response = await fetch("/api/shared-media/assets", { credentials: "same-origin" });
@@ -45,21 +51,6 @@ export default function SharedMediaPage() {
   useEffect(() => {
     void refreshWorkspace().catch((e) => setError(e instanceof Error ? e.message : "Could not load your library."));
   }, []);
-
-  async function createFolder() {
-    if (!newFolderName.trim() || folderBusy) return;
-    setFolderBusy(true); setError(""); setNotice("");
-    try {
-      const response = await fetch("/api/media-folders", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: newFolderName.trim() }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Could not create folder.");
-      setNewFolderName("");
-      await loadFolders();
-      setSelectedFolder(result.folder.id);
-      setNotice("Folder created. You can now upload content into it.");
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not create folder."); }
-    finally { setFolderBusy(false); }
-  }
 
   async function organizeSelectedMedia() {
     if (!selectedFolder || !selectedAssets.length || folderBusy) return;
@@ -174,17 +165,37 @@ export default function SharedMediaPage() {
       <section className="mb-6 rounded-2xl border border-white/10 bg-white/[0.03] p-6">
         <h2 className="text-lg font-medium">Your saved folders</h2>
         <p className="mt-1 text-sm text-white/55">Create folders or upload a folder from your computer. Account connections are managed separately.</p>
-        <div className="mt-4 flex flex-col gap-3 sm:flex-row">
-          <input value={newFolderName} onChange={(e) => setNewFolderName(e.target.value)} placeholder="e.g. Mr. Bean - Puzzle" className="min-w-0 flex-1 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white" />
-          <button type="button" onClick={createFolder} disabled={folderBusy || !newFolderName.trim()} className="rounded-xl border border-white/15 px-4 py-2 text-sm disabled:opacity-40">{folderBusy ? "Working…" : "Create folder"}</button>
-        </div>
+
         <div className="mt-4">
           <label className="text-sm text-white/70">Selected folder</label>
-          <select value={selectedFolder} onChange={(e) => { const id=e.target.value; setSelectedFolder(id); setSelectedAssets([]); }} className="mt-1 w-full rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white">
+          <select value={selectedFolder} onChange={(e) => { const id=e.target.value; setSelectedFolder(id); setSelectedAssets([]); setSelectedAccountIds(assignments.filter((a) => a.folder_id === id && a.enabled).map((a) => a.social_account_id)); }} className="mt-1 w-full rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white">
             <option value="">Choose a folder</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
           </select>
         </div>
-        <div className="mt-6 border-t border-white/10 pt-5">
+        <div className="mt-5 rounded-xl border border-emerald-400/20 bg-emerald-400/[0.04] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div><h3 className="font-medium">Link this folder to accounts</h3><p className="mt-1 text-xs text-white/50">Choose the connected accounts that should receive content from this folder.</p></div>
+            <button type="button" disabled={!selectedFolder || folderBusy} onClick={async () => {
+              if (!selectedFolder || folderBusy) return;
+              setFolderBusy(true); setError(""); setNotice("");
+              try {
+                const response = await fetch("/api/media-folders", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ folderId: selectedFolder, accountIds: selectedAccountIds }) });
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error || "Could not link accounts to this folder.");
+                await loadFolders();
+                setNotice("Folder account links saved. No posts have been published.");
+              } catch (e) { setError(e instanceof Error ? e.message : "Could not save account links."); }
+              finally { setFolderBusy(false); }
+            }} className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-black disabled:opacity-40">{folderBusy ? "Saving…" : "Save account links"}</button>
+          </div>
+          {!selectedFolder ? <p className="mt-3 text-sm text-white/45">Choose an existing folder above to manage its account links.</p> : accounts.length === 0 ? <p className="mt-3 text-sm text-white/45">No connected Facebook, Instagram or YouTube accounts were found.</p> : <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {accounts.map((account) => <label key={account.id} className="flex items-center gap-3 rounded-lg border border-white/10 bg-black/20 p-3 text-sm">
+              <input type="checkbox" checked={selectedAccountIds.includes(account.id)} onChange={(e) => setSelectedAccountIds((old) => e.target.checked ? [...old, account.id] : old.filter((id) => id !== account.id))} />
+              <span className="min-w-0"><span className="block font-medium">{account.account_name}</span><span className="block text-xs capitalize text-white/45">{account.platform}</span></span>
+            </label>)}
+          </div>}
+        </div>
+        <div className="mt-6 border-t border-white/10 pt-5>
           <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">Existing media ({assets.length})</h3><button type="button" onClick={() => void loadAssets().catch((e) => setError(e.message))} className="text-xs text-emerald-300">Refresh library</button></div>
           {assets.length === 0 ? <p className="mt-3 text-sm text-white/50">No media files found yet. Upload files in the separate section below.</p> : <div className="mt-3 grid gap-2 sm:grid-cols-2">
             {assets.map((asset) => <label key={asset.id} className="flex min-w-0 items-center gap-3 rounded-xl border border-white/10 bg-black/20 p-3">
