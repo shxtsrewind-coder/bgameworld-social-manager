@@ -425,4 +425,76 @@ revoke all on function public.recover_expired_content_platform_deliveries() from
 grant execute on function public.claim_due_content_platform_deliveries(integer,integer) to service_role;
 grant execute on function public.recover_expired_content_platform_deliveries() to service_role;
 
+
+-- Unify newly uploaded shared-media folders with the existing content-category
+-- scheduler. Folder IDs are reused as category IDs; media bytes stay in Storage.
+insert into public.content_categories (id, user_id, name)
+select mf.id, mf.user_id, mf.name
+from public.media_folders mf
+on conflict (id) do nothing;
+
+update public.media_assets
+set category_id = folder_id
+where folder_id is not null
+  and category_id is distinct from folder_id;
+
+create unique index if not exists content_media_asset_id_unique
+  on public.content (media_asset_id)
+  where media_asset_id is not null;
+
+create or replace function public.sync_shared_media_asset_to_content()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $
+begin
+  if new.folder_id is not null then
+    if not exists (
+      select 1 from public.content_categories cc
+      where cc.id = new.folder_id and cc.user_id = new.user_id
+    ) then
+      raise exception 'Shared media folder has no matching content category';
+    end if;
+    new.category_id := new.folder_id;
+  else
+    new.category_id := null;
+  end if;
+
+  insert into public.content (
+    user_id, category_id, title, media_type, media_path,
+    source_filename, status, social_account_id, media_asset_id
+  ) values (
+    new.user_id, new.category_id,
+    coalesce(nullif(new.title, ''), nullif(new.original_filename, ''), 'Untitled media'),
+    new.media_type, new.storage_path,
+    new.original_filename, 'ready', null, new.id
+  )
+  on conflict (media_asset_id) where media_asset_id is not null
+  do update set
+    category_id = excluded.category_id,
+    title = excluded.title,
+    media_type = excluded.media_type,
+    media_path = excluded.media_path,
+    source_filename = excluded.source_filename,
+    status = case when public.content.status = 'archived' then 'ready' else public.content.status end,
+    updated_at = pg_catalog.now();
+
+  return new;
+end;
+$;
+
+drop trigger if exists media_assets_sync_content on public.media_assets;
+create trigger media_assets_sync_content
+before insert or update of folder_id, category_id, title, media_type, storage_path, original_filename
+on public.media_assets
+for each row execute function public.sync_shared_media_asset_to_content();
+
+-- Backfill content metadata for existing uploaded assets without copying files.
+update public.media_assets
+set category_id = folder_id
+where folder_id is not null;
+
+revoke all on function public.sync_shared_media_asset_to_content() from public, anon, authenticated;
+
 commit;
