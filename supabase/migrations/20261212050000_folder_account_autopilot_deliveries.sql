@@ -35,10 +35,11 @@ set search_path = ''
 as $$
 declare
   v_category_user uuid;
+  v_category_name text;
   v_account_user uuid;
   v_platform text;
 begin
-  select cc.user_id into v_category_user
+  select cc.user_id, cc.name into v_category_user, v_category_name
   from public.content_categories cc where cc.id = new.category_id;
 
   select sa.user_id, sa.platform into v_account_user, v_platform
@@ -49,10 +50,13 @@ begin
   if v_category_user is not null and v_category_user <> new.user_id then
     raise exception 'Folder does not belong to this user';
   end if;
+  if v_category_user is null and v_category_name not in ('Mr Bean', 'Puzzle') then
+    raise exception 'This global folder is not enabled for Auto-Pilot';
+  end if;
   if v_account_user is distinct from new.user_id then
     raise exception 'Social account does not belong to this user';
   end if;
-  if v_platform not in ('facebook', 'instagram', 'youtube') then
+  if v_platform is null or v_platform not in ('facebook', 'instagram', 'youtube') then
     raise exception 'Unsupported Auto-Pilot platform: %', v_platform;
   end if;
   if v_platform = 'youtube' and new.daily_images <> 0 then
@@ -139,7 +143,7 @@ begin
   if v_account_user is distinct from new.user_id then
     raise exception 'Destination account does not belong to this user';
   end if;
-  if v_platform not in ('facebook','instagram','youtube') then
+  if v_platform is null or v_platform not in ('facebook','instagram','youtube') then
     raise exception 'Unsupported delivery platform';
   end if;
   if v_media_path is null or length(trim(v_media_path)) = 0 then
