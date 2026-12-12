@@ -73,6 +73,9 @@ export async function publishFolderAccountDeliveries({
   summary.claimed = deliveries.length;
 
   for (const delivery of deliveries) {
+    // Once a provider confirms publication, any later database failure must be
+    // treated as uncertain, never as a retryable publishing failure.
+    let platformAccepted = false;
     try {
       const [{ data: account, error: accountError }, { data: content, error: contentError }] = await Promise.all([
         supabase.from("social_accounts")
@@ -122,6 +125,7 @@ export async function publishFolderAccountDeliveries({
         throw new Error("Unsupported destination platform.");
       }
 
+      platformAccepted = true;
       const { data: updated, error: updateError } = await supabase
         .from("content_platform_deliveries")
         .update({
@@ -156,7 +160,7 @@ export async function publishFolderAccountDeliveries({
       summary.published++;
     } catch (error) {
       const message = errorMessage(error);
-      const uncertain = isUncertain(error);
+      const uncertain = platformAccepted || isUncertain(error);
       const nextStatus = uncertain ? "uncertain" : "failed";
       const { data: updated, error: updateError } = await supabase
         .from("content_platform_deliveries")
