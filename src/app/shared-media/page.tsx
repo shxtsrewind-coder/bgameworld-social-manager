@@ -195,7 +195,7 @@ export default function SharedMediaPage() {
             </label>)}
           </div>}
         </div>
-        <div className="mt-6 border-t border-white/10 pt-5>
+        <div className="mt-6 border-t border-white/10 pt-5">
           <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">Existing media ({assets.length})</h3><button type="button" onClick={() => void loadAssets().catch((e) => setError(e.message))} className="text-xs text-emerald-300">Refresh library</button></div>
           {assets.length === 0 ? <p className="mt-3 text-sm text-white/50">No media files found yet. Upload files in the separate section below.</p> : <div className="mt-3 grid gap-2 sm:grid-cols-2">
             {assets.map((asset) => <label key={asset.id} className="flex min-w-0 items-center gap-3 rounded-xl border border-white/10 bg-black/20 p-3">
