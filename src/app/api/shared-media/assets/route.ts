@@ -14,24 +14,70 @@ export async function GET() {
     if (authError || !user) return NextResponse.json({ error: "Please sign in first." }, { status: 401 });
     if (!(await userHasPermission(supabase, user.id, "upload_media"))) return NextResponse.json({ error: "You do not have permission to view shared media." }, { status: 403 });
 
-    // Use the admin client after verifying the signed-in user and permission.
-    // The media_assets RLS policy currently hides valid shared-library rows from
-    // this page, even though the same user's uploads exist in the database.
     const admin = createAdminClient();
-    const { data, error } = await admin.from("media_assets")
-      .select("id,original_filename,title,media_type,mime_type,file_size_bytes,folder_id,created_at,storage_bucket,storage_path")
-      .eq("user_id", user.id).eq("storage_bucket", SHARED_MEDIA_BUCKET)
-      .order("created_at", { ascending: false });
-    if (error) throw error;
+    const [
+      { data: storedAssets, error: assetsError },
+      { data: legacyContent, error: legacyError },
+      { data: categories, error: categoriesError },
+    ] = await Promise.all([
+      admin.from("media_assets")
+        .select("id,original_filename,title,media_type,mime_type,file_size_bytes,folder_id,created_at,storage_bucket,storage_path")
+        .eq("user_id", user.id).eq("storage_bucket", SHARED_MEDIA_BUCKET)
+        .order("created_at", { ascending: false }),
+      admin.from("content")
+        .select("id,category_id,title,source_filename,media_type,media_path,status,created_at")
+        .eq("user_id", user.id).not("media_path", "is", null)
+        .in("status", ["draft", "ready", "published"])
+        .order("created_at", { ascending: false }),
+      admin.from("content_categories")
+        .select("id,name,user_id")
+        .or(`user_id.eq.${user.id},user_id.is.null`),
+    ]);
+    if (assetsError) throw assetsError;
+    if (legacyError) throw legacyError;
+    if (categoriesError) throw categoriesError;
 
-    const assets = await Promise.all((data ?? []).map(async (asset) => {
-      const { data: signed } = await admin.storage.from(SHARED_MEDIA_BUCKET).createSignedUrl(asset.storage_path, 60 * 30);
-      return { ...asset, previewUrl: signed?.signedUrl ?? null };
+    const categoryNames = new Map((categories ?? []).map((category) => [category.id, category.name]));
+    const modern = await Promise.all((storedAssets ?? []).map(async (asset) => {
+      const { data: signed } = await admin.storage.from(asset.storage_bucket).createSignedUrl(asset.storage_path, 60 * 30);
+      return {
+        ...asset,
+        source: "shared" as const,
+        folderName: asset.folder_id ? null : "Unorganized",
+        previewUrl: signed?.signedUrl ?? null,
+      };
     }));
-    return NextResponse.json({ assets });
+
+    const legacy = await Promise.all((legacyContent ?? []).map(async (item) => {
+      const rawPath = item.media_path;
+      const isUrl = /^https?:\/\//i.test(rawPath);
+      let previewUrl: string | null = isUrl ? rawPath : null;
+      if (!isUrl && rawPath) {
+        const { data: signed } = await admin.storage.from(SHARED_MEDIA_BUCKET).createSignedUrl(rawPath, 60 * 30);
+        previewUrl = signed?.signedUrl ?? null;
+      }
+      return {
+        id: `legacy:${item.id}`,
+        original_filename: item.source_filename || item.title || "Untitled media",
+        title: item.title,
+        media_type: item.media_type,
+        mime_type: "",
+        file_size_bytes: 0,
+        folder_id: item.category_id,
+        folderName: categoryNames.get(item.category_id) || "Uncategorized",
+        created_at: item.created_at,
+        storage_bucket: SHARED_MEDIA_BUCKET,
+        storage_path: rawPath,
+        previewUrl,
+        source: "legacy" as const,
+        legacyStatus: item.status,
+      };
+    }));
+
+    return NextResponse.json({ assets: [...modern, ...legacy] });
   } catch (error) {
-    console.error("Shared media listing failed:", error);
-    return NextResponse.json({ error: error instanceof Error ? error.message : "Could not load existing media." }, { status: 500 });
+    console.error("Unified media listing failed:", error);
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Could not load the unified media library." }, { status: 500 });
   }
 }
 
@@ -49,11 +95,9 @@ export async function PATCH(request: Request) {
     const folderId = typeof body?.folderId === "string" ? body.folderId : "";
     const assetIds = body?.assetIds;
     if (!UUID.test(folderId) || !Array.isArray(assetIds) || assetIds.length < 1 || assetIds.some((id: unknown) => typeof id !== "string" || !UUID.test(id))) {
-      return NextResponse.json({ error: "Choose a folder and at least one existing media file." }, { status: 400 });
+      return NextResponse.json({ error: "Choose a folder and at least one existing shared-library file." }, { status: 400 });
     }
     const admin = createAdminClient();
-    // Validate through the admin client after authenticating the owner above;
-    // the user's RLS policy can hide their own folder from this route.
     const { data: folder, error: folderError } = await admin.from("media_folders")
       .select("id").eq("id", folderId).eq("user_id", user.id).maybeSingle();
     if (folderError) throw folderError;
@@ -66,10 +110,9 @@ export async function PATCH(request: Request) {
     const { error: updateError } = await admin.from("media_assets").update({ folder_id: folderId })
       .eq("user_id", user.id).eq("storage_bucket", SHARED_MEDIA_BUCKET).in("id", assetIds);
     if (updateError) throw updateError;
-
     return NextResponse.json({ success: true, movedCount: assetIds.length });
   } catch (error) {
     console.error("Existing media organization failed:", error);
-    return NextResponse.json({ error: error instanceof Error ? error.message : "Could not add existing media to the folder." }, { status: 500 });
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Could not organize media." }, { status: 500 });
   }
 }
