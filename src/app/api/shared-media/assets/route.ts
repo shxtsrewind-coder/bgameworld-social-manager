@@ -14,13 +14,16 @@ export async function GET() {
     if (authError || !user) return NextResponse.json({ error: "Please sign in first." }, { status: 401 });
     if (!(await userHasPermission(supabase, user.id, "upload_media"))) return NextResponse.json({ error: "You do not have permission to view shared media." }, { status: 403 });
 
-    const { data, error } = await supabase.from("media_assets")
+    // Use the admin client after verifying the signed-in user and permission.
+    // The media_assets RLS policy currently hides valid shared-library rows from
+    // this page, even though the same user's uploads exist in the database.
+    const admin = createAdminClient();
+    const { data, error } = await admin.from("media_assets")
       .select("id,original_filename,title,media_type,mime_type,file_size_bytes,folder_id,created_at,storage_bucket,storage_path")
       .eq("user_id", user.id).eq("storage_bucket", SHARED_MEDIA_BUCKET)
       .order("created_at", { ascending: false });
     if (error) throw error;
 
-    const admin = createAdminClient();
     const assets = await Promise.all((data ?? []).map(async (asset) => {
       const { data: signed } = await admin.storage.from(SHARED_MEDIA_BUCKET).createSignedUrl(asset.storage_path, 60 * 30);
       return { ...asset, previewUrl: signed?.signedUrl ?? null };
