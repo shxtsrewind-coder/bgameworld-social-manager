@@ -19,6 +19,7 @@ type CategorySetting = {
 
 type AutoPilotSettings = {
   user_id: string;
+  social_account_id: string;
   enabled: boolean;
   timezone: string;
   posting_start_time: string;
@@ -160,6 +161,7 @@ async function getAllQueueRows(
 async function getContentCategoryMap(
   supabase: SupabaseClient,
   userId: string,
+  socialAccountId: string,
   contentIds: string[],
 ): Promise<Map<string, string>> {
   const categoryMap = new Map<string, string>();
@@ -178,6 +180,7 @@ async function getContentCategoryMap(
       .from("content")
       .select("id, category_id")
       .eq("user_id", userId)
+      .eq("social_account_id", socialAccountId)
       .in("id", batch);
 
     if (error) {
@@ -202,6 +205,7 @@ async function getContentCategoryMap(
 async function getEligibleContentItems(
   supabase: SupabaseClient,
   userId: string,
+  socialAccountId: string,
   categoryId: string,
   alreadyQueued: Set<string>,
   requiredCount: number,
@@ -217,6 +221,7 @@ async function getEligibleContentItems(
       .from("content")
       .select("id, category_id, media_type, media_path, created_at")
       .eq("user_id", userId)
+      .eq("social_account_id", socialAccountId)
       .eq("category_id", categoryId)
       .eq("status", "draft")
       .not("media_path", "is", null)
@@ -255,9 +260,11 @@ async function getEligibleContentItems(
 export async function generateDailyQueueForUser({
   supabase,
   userId,
+  socialAccountId,
 }: {
   supabase: SupabaseClient;
   userId: string;
+  socialAccountId: string;
 }): Promise<QueueResult> {
   const result: QueueResult = {
     userId,
@@ -272,6 +279,7 @@ export async function generateDailyQueueForUser({
       "user_id, enabled, timezone, posting_start_time, posting_end_time",
     )
     .eq("user_id", userId)
+    .eq("social_account_id", socialAccountId)
     .maybeSingle();
 
   if (settingsError) {
@@ -295,6 +303,7 @@ export async function generateDailyQueueForUser({
       .from("auto_pilot_category_settings")
       .select("category_id, posts_per_day, enabled")
       .eq("user_id", userId)
+      .eq("social_account_id", socialAccountId)
       .eq("enabled", true)
       .gt("posts_per_day", 0);
 
@@ -311,24 +320,20 @@ export async function generateDailyQueueForUser({
   const { data: socialAccount, error: socialError } = await supabase
     .from("social_accounts")
     .select("id")
+    .eq("id", socialAccountId)
     .eq("user_id", userId)
     .eq("platform", "facebook")
     .eq("is_connected", true)
-    .limit(1)
     .maybeSingle();
 
   if (socialError) {
-    throw new Error(
-      `Could not load Facebook account: ${socialError.message}`,
-    );
+    throw new Error(`Could not verify Facebook Page: ${socialError.message}`);
   }
 
   if (!socialAccount) {
-    result.errors.push("No connected Facebook account was found.");
+    result.errors.push("This Facebook Page is not connected.");
     return result;
   }
-
-  const socialAccountId = socialAccount.id as string;
   const now = new Date();
   const generationDate = getLagosDateKey(now);
 
@@ -341,6 +346,7 @@ export async function generateDailyQueueForUser({
     "try_acquire_auto_pilot_generation_lock",
     {
       p_user_id: userId,
+      p_social_account_id: socialAccountId,
       p_generation_date: generationDate,
       p_lock_minutes: GENERATION_LOCK_MINUTES,
       p_lease_token: leaseToken,
@@ -375,6 +381,7 @@ export async function generateDailyQueueForUser({
           "heartbeat_auto_pilot_generation_lock",
           {
             p_user_id: userId,
+            p_social_account_id: socialAccountId,
             p_generation_date: generationDate,
             p_lease_token: leaseToken,
             p_lock_minutes: GENERATION_LOCK_MINUTES,
@@ -449,6 +456,7 @@ export async function generateDailyQueueForUser({
     const todaysCategoryMap = await getContentCategoryMap(
       supabase,
       userId,
+      socialAccountId,
       todaysContentIds,
     );
 
@@ -483,6 +491,7 @@ export async function generateDailyQueueForUser({
         const available = await getEligibleContentItems(
           supabase,
           userId,
+          socialAccountId,
           quota.category_id,
           alreadyQueued,
           remaining,
@@ -539,6 +548,7 @@ export async function generateDailyQueueForUser({
             .from("auto_pilot_settings")
             .select("enabled")
             .eq("user_id", userId)
+            .eq("social_account_id", socialAccountId)
             .maybeSingle();
 
         if (latestSettingsError) {
@@ -614,6 +624,7 @@ export async function generateDailyQueueForUser({
       "finish_auto_pilot_generation_lock",
       {
         p_user_id: userId,
+        p_social_account_id: socialAccountId,
         p_generation_date: generationDate,
         p_status: lockStatus,
         p_lease_token: leaseToken,
@@ -636,7 +647,7 @@ export async function generateDailyQueuesForEnabledUsers({
 }): Promise<QueueResult[]> {
   const { data: enabledSettings, error } = await supabase
     .from("auto_pilot_settings")
-    .select("user_id")
+    .select("user_id, social_account_id")
     .eq("enabled", true);
 
   if (error) {
@@ -652,6 +663,7 @@ export async function generateDailyQueuesForEnabledUsers({
       const result = await generateDailyQueueForUser({
         supabase,
         userId: setting.user_id,
+        socialAccountId: setting.social_account_id,
       });
 
       results.push(result);

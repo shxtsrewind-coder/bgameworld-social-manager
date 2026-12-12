@@ -3,7 +3,6 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-const PAGE_ID = "1486405157887685";
 const GRAPH_API = "https://graph.facebook.com/v27.0";
 const BUCKET = "bgameworld-media";
 
@@ -107,11 +106,13 @@ export async function publishFacebookContent({
   supabase,
   userId,
   contentId,
+  socialAccountId,
   caption,
 }: {
   supabase: SupabaseClient;
   userId: string;
   contentId: string;
+  socialAccountId: string;
   caption?: string;
 }): Promise<{ postId: string; mediaType: "image" | "video" }> {
   const systemToken = process.env.META_SYSTEM_USER_ACCESS_TOKEN;
@@ -122,12 +123,28 @@ export async function publishFacebookContent({
     );
   }
 
+  const { data: account, error: accountError } = await supabase
+    .from("social_accounts")
+    .select("id, platform, platform_account_id, is_connected")
+    .eq("id", socialAccountId)
+    .eq("user_id", userId)
+    .eq("platform", "facebook")
+    .eq("is_connected", true)
+    .maybeSingle();
+
+  if (accountError || !account || !account.platform_account_id) {
+    throw new FacebookPublishError("The selected Facebook Page is not connected.");
+  }
+
+  const pageId = account.platform_account_id;
+
   // Confirm ownership and eligibility before reserving the content.
   const { data: content, error: contentError } = await supabase
     .from("content")
     .select("id, title, caption, media_type, media_path, status")
     .eq("id", contentId)
     .eq("user_id", userId)
+    .eq("social_account_id", socialAccountId)
     .single();
 
   if (contentError || !content) {
@@ -259,7 +276,7 @@ export async function publishFacebookContent({
     }
 
     const page = accountsResult.data?.find(
-      (account) => account.id === PAGE_ID,
+      (account) => account.id === pageId,
     );
 
     if (!page?.access_token) {
@@ -308,8 +325,8 @@ export async function publishFacebookContent({
 
     const endpoint =
       mediaType === "image"
-        ? `${GRAPH_API}/${PAGE_ID}/photos`
-        : `${GRAPH_API}/${PAGE_ID}/videos`;
+        ? `${GRAPH_API}/${pageId}/photos`
+        : `${GRAPH_API}/${pageId}/videos`;
 
     // Move the lock to sending immediately before the Facebook request.
     const sendingMarked = await markLock(

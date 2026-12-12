@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import LogoutButton from "@/components/logout-button";
 import Link from "next/link";
@@ -66,14 +66,20 @@ type CategorySetting = {
   enabled: boolean;
 };
 
+type FacebookPageOption = {
+  id: string;
+  name: string;
+  tasks: string[];
+  connected: boolean;
+  socialAccountId: string | null;
+};
+
 const navigation = [
   { name: "Overview", icon: "◫" },
   { name: "Content library", icon: "▤" },
   { name: "Upload media", icon: "⬆" },
-  { name: "Publishing queue", icon: "◷" },
   { name: "Auto-Pilot", icon: "✦" },
-  { name: "Calendar", icon: "▦" },
-  { name: "Social accounts", icon: "◎" },
+{ name: "Social accounts", icon: "◎" },
   { name: "Publishing history", icon: "↗" },
 ];
 
@@ -111,7 +117,27 @@ export default function Dashboard() {
   const [facebookPageName, setFacebookPageName] = useState("");
   const [facebookLoading, setFacebookLoading] = useState(true);
   const [facebookError, setFacebookError] = useState("");
+  const [facebookPages, setFacebookPages] = useState<FacebookPageOption[]>([]);
+  const [facebookPagesLoading, setFacebookPagesLoading] = useState(false);
+  const [facebookSavingPageId, setFacebookSavingPageId] = useState("");
+  const [instagramAccounts, setInstagramAccounts] = useState<Array<{
+    id: string;
+    username: string;
+    pageId: string;
+    pageName: string;
+    connected: boolean;
+    socialAccountId: string | null;
+  }>>([]);
+  const [instagramLoading, setInstagramLoading] = useState(false);
+  const [instagramSavingId, setInstagramSavingId] = useState("");
+  const [instagramError, setInstagramError] = useState("");
+  const [youtubeConnections, setYoutubeConnections] = useState<Array<{ channelId: string; channelTitle: string; connectedAt: string | null }>>([]);
+  const [youtubeDisconnectingId, setYoutubeDisconnectingId] = useState("");
+  const [youtubeLoading, setYoutubeLoading] = useState(false);
+  const [youtubeError, setYoutubeError] = useState("");
+  const [selectedSocialAccountId, setSelectedSocialAccountId] = useState("");
 
+  const autoPilotRequestId = useRef(0);
   const [autoPilotEnabled, setAutoPilotEnabled] = useState(false);
   const [autoPilotStartTime, setAutoPilotStartTime] = useState("08:00");
   const [autoPilotEndTime, setAutoPilotEndTime] = useState("20:00");
@@ -183,14 +209,183 @@ export default function Dashboard() {
     }
   }, []);
 
+  const loadFacebookPages = useCallback(async () => {
+    setFacebookPagesLoading(true);
+    setFacebookError("");
+
+    try {
+      const response = await fetch("/api/auth/facebook", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || "Could not load Facebook Pages.");
+      }
+
+      const pages = (Array.isArray(result.pages) ? result.pages : []) as FacebookPageOption[];
+      setFacebookPages(pages);
+      setSelectedSocialAccountId((current) => {
+        if (current && pages.some((page) => page.connected && page.socialAccountId === current)) return current;
+        return pages.find((page) => page.connected && page.id === "1486405157887685")?.socialAccountId
+          || pages.find((page) => page.connected)?.socialAccountId
+          || "";
+      });
+    } catch (loadError) {
+      setFacebookError(
+        loadError instanceof Error
+          ? loadError.message
+          : "Could not load Facebook Pages."
+      );
+    } finally {
+      setFacebookPagesLoading(false);
+    }
+  }, []);
+
+  const saveFacebookPageConnection = useCallback(async (pageId: string) => {
+    setFacebookSavingPageId(pageId);
+    setFacebookError("");
+
+    try {
+      const response = await fetch("/api/auth/facebook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({ pageId }),
+      });
+      const result = await response.json();
+
+      if (!response.ok || !result.connected) {
+        throw new Error(result.error || "Could not save this Facebook Page.");
+      }
+
+      await loadFacebookPages();
+      setSuccess(`${result.page.name} connection saved.`);
+    } catch (saveError) {
+      setFacebookError(
+        saveError instanceof Error
+          ? saveError.message
+          : "Could not save this Facebook Page."
+      );
+    } finally {
+      setFacebookSavingPageId("");
+    }
+  }, [loadFacebookPages]);
+
+  const loadInstagramAccounts = useCallback(async () => {
+    setInstagramLoading(true);
+    setInstagramError("");
+
+    try {
+      const response = await fetch("/api/auth/instagram", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || "Could not load Instagram accounts.");
+      }
+
+      setInstagramAccounts(Array.isArray(result.accounts) ? result.accounts : []);
+    } catch (loadError) {
+      setInstagramError(
+        loadError instanceof Error
+          ? loadError.message
+          : "Could not check Instagram access."
+      );
+    } finally {
+      setInstagramLoading(false);
+    }
+  }, []);
+
+  const saveInstagramConnection = useCallback(async (account: {
+    id: string;
+    pageId: string;
+  }) => {
+    setInstagramSavingId(account.id);
+    setInstagramError("");
+
+    try {
+      const response = await fetch("/api/auth/instagram", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({
+          pageId: account.pageId,
+          instagramAccountId: account.id,
+        }),
+      });
+      const result = await response.json();
+
+      if (!response.ok || !result.connected) {
+        throw new Error(result.error || "Could not save this Instagram connection.");
+      }
+
+      await loadInstagramAccounts();
+      setSuccess(`${result.account.username ? "@" + result.account.username : result.account.pageName} Instagram connection saved.`);
+    } catch (saveError) {
+      setInstagramError(
+        saveError instanceof Error
+          ? saveError.message
+          : "Could not save the Instagram connection."
+      );
+    } finally {
+      setInstagramSavingId("");
+    }
+  }, [loadInstagramAccounts]);
+
+
+  const loadYoutubeConnection = useCallback(async () => {
+    setYoutubeLoading(true);
+    setYoutubeError("");
+    try {
+      const response = await fetch("/api/auth/youtube/status", { method: "GET", credentials: "same-origin", cache: "no-store" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not check YouTube connections.");
+      setYoutubeConnections(Array.isArray(result.connections) ? result.connections : []);
+    } catch (loadError) {
+      setYoutubeError(loadError instanceof Error ? loadError.message : "Could not check YouTube connections.");
+    } finally {
+      setYoutubeLoading(false);
+    }
+  }, []);
+
+  const disconnectYoutube = useCallback(async (channelId: string) => {
+    if (!window.confirm("Disconnect this YouTube channel? Its content and publishing history will be kept.")) return;
+    setYoutubeDisconnectingId(channelId);
+    setYoutubeError("");
+    try {
+      const response = await fetch("/api/auth/youtube/status", {
+        method: "DELETE", headers: { "Content-Type": "application/json" },
+        credentials: "same-origin", cache: "no-store", body: JSON.stringify({ channelId }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not disconnect this YouTube channel.");
+      await loadYoutubeConnection();
+      setSuccess("YouTube channel disconnected. Its content and history were kept.");
+    } catch (disconnectError) {
+      setYoutubeError(disconnectError instanceof Error ? disconnectError.message : "Could not disconnect this YouTube channel.");
+    } finally {
+      setYoutubeDisconnectingId("");
+    }
+  }, [loadYoutubeConnection]);
+
   const loadAutoPilotSettings = useCallback(async () => {
+    if (!selectedSocialAccountId) return;
+    const requestId = ++autoPilotRequestId.current;
     await Promise.resolve();
     setAutoPilotLoading(true);
     setAutoPilotError("");
     setAutoPilotSuccess("");
 
     try {
-      const response = await fetch("/api/auto-pilot/settings", {
+      const response = await fetch(`/api/auto-pilot/settings?socialAccountId=${encodeURIComponent(selectedSocialAccountId)}`, {
         method: "GET",
         credentials: "same-origin",
         cache: "no-store",
@@ -198,6 +393,7 @@ export default function Dashboard() {
 
       const result = await response.json();
 
+      if (requestId !== autoPilotRequestId.current) return;
       if (!response.ok) {
         throw new Error(
           result.error || "Could not load Auto-Pilot settings."
@@ -231,15 +427,18 @@ export default function Dashboard() {
 
       setAutoPilotCategorySettings(savedSettings);
     } catch (loadError) {
-      setAutoPilotError(
-        loadError instanceof Error
-          ? loadError.message
-          : "Could not load Auto-Pilot settings."
-      );
+      if (requestId === autoPilotRequestId.current) {
+        setAutoPilotError(
+          loadError instanceof Error
+            ? loadError.message
+            : "Could not load Auto-Pilot settings."
+        );
+      }
     } finally {
-      setAutoPilotLoading(false);
+      if (requestId === autoPilotRequestId.current) setAutoPilotLoading(false);
     }
   }, [
+    selectedSocialAccountId,
     setAutoPilotEnabled,
     setAutoPilotStartTime,
     setAutoPilotEndTime,
@@ -274,6 +473,7 @@ export default function Dashboard() {
           postingStartTime: autoPilotStartTime,
           postingEndTime: autoPilotEndTime,
           categorySettings,
+          socialAccountId: selectedSocialAccountId,
         }),
       });
 
@@ -300,6 +500,7 @@ export default function Dashboard() {
     autoPilotEnabled,
     autoPilotStartTime,
     autoPilotEndTime,
+    selectedSocialAccountId,
     setAutoPilotSuccess,
   ]);
 
@@ -310,7 +511,7 @@ export default function Dashboard() {
     setAutoPilotPreview(null);
 
     try {
-      const response = await fetch("/api/auto-pilot/preview", {
+      const response = await fetch(`/api/auto-pilot/preview?socialAccountId=${encodeURIComponent(selectedSocialAccountId)}`, {
         method: "GET",
         credentials: "same-origin",
         cache: "no-store",
@@ -331,7 +532,7 @@ export default function Dashboard() {
     } finally {
       setAutoPilotPreviewLoading(false);
     }
-  }, []);
+  }, [selectedSocialAccountId]);
 
   function updateCategorySetting(
     id: string,
@@ -347,22 +548,63 @@ export default function Dashboard() {
     }));
   }
 
+  // Resolve the workspace role independently of the selected Page. The Page list
+  // is needed to select a Page, so waiting for a selected Page to load the role
+  // creates a circular dependency on first visit.
+  useEffect(() => {
+    let active = true;
+
+    async function loadWorkspaceRole() {
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+
+      const { data: roleData } = await supabase
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (active && roleData && ["owner", "admin", "editor"].includes(roleData.role)) {
+        setApplicationRole(roleData.role as "owner" | "admin" | "editor");
+      }
+    }
+
+    void loadWorkspaceRole();
+    return () => { active = false; };
+  }, []);
+
   useEffect(() => {
     if (!isAdmin) return;
 
     const timer = window.setTimeout(() => {
       void checkFacebookConnection();
-      void loadAutoPilotSettings();
+      void loadFacebookPages();
+      void loadInstagramAccounts();
+      void loadYoutubeConnection();
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [isAdmin, checkFacebookConnection, loadAutoPilotSettings]);
+  }, [isAdmin, checkFacebookConnection, loadFacebookPages, loadInstagramAccounts, loadYoutubeConnection]);
+
+  useEffect(() => {
+    if (isAdmin && selectedSocialAccountId) void loadAutoPilotSettings();
+  }, [isAdmin, selectedSocialAccountId, loadAutoPilotSettings]);
 
   // Load categories, saved posts, and uploaded media.
   useEffect(() => {
     let active = true;
 
     async function loadDashboard() {
+      if (!selectedSocialAccountId) {
+        setPosts([]);
+        setMediaAssets([]);
+        setPublishingHistory([]);
+        setQueueEntries([]);
+        setLoading(false);
+        return;
+      }
+
       const supabase = createClient();
 
       setLoading(true);
@@ -421,6 +663,7 @@ export default function Dashboard() {
             "id, title, category_id, status, media_type, created_at, media_path, caption"
           )
           .eq("user_id", user.id)
+          .eq("social_account_id", selectedSocialAccountId)
           .is("source_filename", null)
           .order("created_at", { ascending: false });
 
@@ -437,6 +680,7 @@ export default function Dashboard() {
           .from("content")
           .select("id, title, media_path, source_filename, media_type")
           .eq("user_id", user.id)
+          .eq("social_account_id", selectedSocialAccountId)
           .in("media_type", ["image", "video"])
           .not("media_path", "is", null)
           .not("source_filename", "is", null)
@@ -458,6 +702,7 @@ export default function Dashboard() {
         .from("publishing_history")
         .select("id, content_id, platform, status, published_at, created_at")
         .eq("user_id", user.id)
+        .eq("social_account_id", selectedSocialAccountId)
         .order("created_at", { ascending: false })
         .limit(100);
 
@@ -471,7 +716,7 @@ export default function Dashboard() {
 
       setPublishingHistory((historyData ?? []) as PublishingHistoryRow[]);
 
-      const queueResponse = await fetch("/api/publishing-queue", {
+      const queueResponse = await fetch(`/api/publishing-queue?socialAccountId=${encodeURIComponent(selectedSocialAccountId)}`, {
         method: "GET",
         credentials: "same-origin",
         cache: "no-store",
@@ -523,7 +768,7 @@ export default function Dashboard() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [selectedSocialAccountId]);
 
   // Generate an AI caption from the selected image or video using Gemini.
   async function generateCaption() {
@@ -554,6 +799,7 @@ export default function Dashboard() {
         credentials: "same-origin",
         body: JSON.stringify({
           contentId: selectedMedia.id,
+          socialAccountId: selectedSocialAccountId,
         }),
       });
 
@@ -614,6 +860,7 @@ export default function Dashboard() {
       .from("content")
       .insert({
         user_id: user.id,
+        social_account_id: selectedSocialAccountId,
         title: title.trim(),
         category_id: categoryId || null,
         media_type: selectedMedia.media_type,
@@ -681,7 +928,7 @@ export default function Dashboard() {
         method: "PATCH",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ queueId, action: "cancel" }),
+        body: JSON.stringify({ queueId, action: "cancel", socialAccountId: selectedSocialAccountId }),
       });
       const result = await response.json();
 
@@ -715,7 +962,7 @@ export default function Dashboard() {
         method: "PATCH",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ queueId, action: "retry" }),
+        body: JSON.stringify({ queueId, action: "retry", socialAccountId: selectedSocialAccountId }),
       });
       const result = await response.json();
 
@@ -765,8 +1012,8 @@ export default function Dashboard() {
 
     const confirmed = window.confirm(
       post.mediaType === "video"
-        ? "Publish this video and caption publicly to Mr. Bean FanPage?"
-        : "Publish this image and caption to Mr. Bean FanPage?"
+        ? "Publish this video and caption to the selected Facebook Page?"
+        : "Publish this image and caption to the selected Facebook Page?"
     );
 
     if (!confirmed) return;
@@ -788,6 +1035,7 @@ export default function Dashboard() {
           credentials: "same-origin",
           body: JSON.stringify({
             contentId: postId,
+            socialAccountId: selectedSocialAccountId,
           }),
         }
       );
@@ -808,7 +1056,7 @@ export default function Dashboard() {
         )
       );
 
-      setSuccess("Successfully published to Mr. Bean FanPage.");
+      setSuccess("Successfully published to the selected Facebook Page.");
     } catch (publishError) {
       setError(
         publishError instanceof Error
@@ -945,6 +1193,36 @@ const totalDailyPosts = categories.reduce((total, category) => {
               <h1 className="mt-1 text-xl font-bold">
                 {activePage}
               </h1>
+              <label className="mt-3 flex items-center gap-2 text-xs text-slate-400">
+                Facebook Page
+                <select
+                  value={selectedSocialAccountId}
+                  onChange={(event) => {
+                    autoPilotRequestId.current += 1;
+                    setAutoPilotLoading(true);
+                    setAutoPilotEnabled(false);
+                    setAutoPilotStartTime("08:00");
+                    setAutoPilotEndTime("20:00");
+                    setSelectedSocialAccountId(event.target.value);
+                    setPosts([]);
+                    setMediaAssets([]);
+                    setPublishingHistory([]);
+                    setQueueEntries([]);
+                    setAutoPilotCategorySettings({});
+                    setAutoPilotPreview(null);
+                    setAutoPilotError("");
+                    setAutoPilotSuccess("");
+                    setError("");
+                    setSuccess("");
+                  }}
+                  disabled={facebookPagesLoading || facebookPages.filter((page) => page.connected && page.socialAccountId).length === 0}
+                  className="rounded-lg border border-white/10 bg-[#080b12] px-3 py-2 text-sm text-white"
+                >
+                  {facebookPages.filter((page) => page.connected && page.socialAccountId).map((page) => (
+                    <option key={page.socialAccountId!} value={page.socialAccountId!}>{page.name}</option>
+                  ))}
+                </select>
+              </label>
             </div>
 
             <div className="flex items-center gap-3">
@@ -1026,10 +1304,10 @@ const totalDailyPosts = categories.reduce((total, category) => {
                     ["Scheduled posts", scheduled, "Waiting to publish"],
                     [
                       "Connected accounts",
-                      facebookConnected ? "1" : "0",
-                      facebookConnected
+                      String(facebookPages.filter((page) => page.connected).length),
+                      facebookPages.filter((page) => page.connected).length === 1
                         ? "Facebook Page connected"
-                        : "Connect your channels",
+                        : "Facebook Pages connected",
                     ],
                     ["Drafts", drafts.length, "Saved for publishing"],
                   ].map(([label, value, description]) => (
@@ -1172,283 +1450,19 @@ const totalDailyPosts = categories.reduce((total, category) => {
                 </div>
 
                 {isAdmin && activePage === "Auto-Pilot" && (
-                  <div className="mt-6 space-y-6">
-                    <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-5">
-                      <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div>
-                          <h3 className="font-semibold">Daily Auto-Pilot</h3>
-                          <p className="mt-1 text-sm text-slate-400">
-                            Configure how your Facebook content should be
-                            scheduled throughout the day.
-                          </p>
-                        </div>
-
-                        <label className="flex cursor-pointer items-center gap-3">
-                          <span className="text-sm text-slate-300">
-                            {autoPilotEnabled ? "Enabled" : "Disabled"}
-                          </span>
-                          <input
-                            type="checkbox"
-                            checked={autoPilotEnabled}
-                            onChange={(event) => {
-                              setAutoPilotEnabled(event.target.checked);
-                              setAutoPilotSuccess("");
-                            }}
-                            className="h-5 w-5 accent-blue-500"
-                          />
-                        </label>
-                      </div>
-                    </div>
-
-
-                    <div className="rounded-xl border border-purple-500/30 bg-purple-500/5 p-5">
-                      <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div>
-                          <h3 className="font-semibold">Safe Auto-Pilot Preview</h3>
-                          <p className="mt-1 text-sm text-slate-400">
-                            Generate sample captions and proposed posting times. This preview does not add queue items or publish posts.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={runAutoPilotPreview}
-                          disabled={autoPilotPreviewLoading || autoPilotLoading}
-                          className="rounded-xl border border-purple-400/40 bg-purple-500/15 px-5 py-3 text-sm font-semibold text-purple-200 hover:bg-purple-500/25 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          {autoPilotPreviewLoading ? "Generating preview..." : "Generate Preview"}
-                        </button>
-                      </div>
-
-                      {autoPilotPreviewError && (
-                        <p className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
-                          {autoPilotPreviewError}
-                        </p>
-                      )}
-
-                      {autoPilotPreview && (
-                        <div className="mt-5 space-y-4">
-                          <div className="flex flex-wrap gap-3 text-xs">
-                            <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-emerald-300">Read-only preview</span>
-                            <span className="rounded-full bg-white/5 px-3 py-1 text-slate-300">Queue writes: {autoPilotPreview.databaseQueueWrites}</span>
-                            <span className="rounded-full bg-white/5 px-3 py-1 text-slate-300">Published: {autoPilotPreview.postsPublished}</span>
-                            <span className="rounded-full bg-white/5 px-3 py-1 text-slate-300">Auto-Pilot: {autoPilotPreview.autoPilotEnabled ? "On" : "Off"}</span>
-                          </div>
-
-                          {autoPilotPreview.previews.length === 0 ? (
-                            <p className="text-sm text-slate-300">
-                              No preview slots are available right now. Try again during the configured posting window (8:00 AM–8:00 PM WAT).
-                            </p>
-                          ) : (
-                            autoPilotPreview.previews.map((item, index) => (
-                              <div key={index} className="rounded-lg border border-white/10 bg-black/20 p-4">
-                                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                                  <span className="text-xs font-semibold uppercase tracking-wide text-purple-300">{item.category} · {item.mediaType}</span>
-                                  <span className="text-xs text-slate-400">
-                                    {new Date(item.proposedTime).toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos" })} WAT
-                                  </span>
-                                </div>
-                                <p className="text-sm leading-6 text-slate-200">{item.caption}</p>
-                              </div>
-                            ))
-                          )}
-
-                          {autoPilotPreview.errors.length > 0 && (
-                            <p className="text-sm text-amber-300">{autoPilotPreview.errors.join(" ")}</p>
-                          )}
-                          <p className="text-xs text-slate-500">{autoPilotPreview.note}</p>
-                        </div>
-                      )}
-                    </div>
-
-                    {autoPilotError && (
-                      <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
-                        {autoPilotError}
-                      </div>
-                    )}
-
-                    {autoPilotSuccess && (
-                      <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-300">
-                        {autoPilotSuccess}
-                      </div>
-                    )}
-
-                    {autoPilotLoading ? (
-                      <p className="text-sm text-slate-400">
-                        Loading your Auto-Pilot settings...
+                  <div className="mt-6 space-y-5">
+                    <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-5">
+                      <h3 className="font-semibold">Folder-based Auto-Pilot</h3>
+                      <p className="mt-2 text-sm text-slate-300">
+                        The active workflow uses one existing content folder, the social accounts you attach to it,
+                        and separate daily video/image quotas and posting times for each account.
                       </p>
-                    ) : (
-                      <>
-                        <div>
-                          <h3 className="mb-3 font-semibold">
-                            Daily content distribution
-                          </h3>
-                          <p className="mb-4 text-sm text-slate-400">
-                            Choose how many posts should be published from
-                            each category every day. Set a quantity of zero
-                            to exclude a category.
-                          </p>
-
-                          <div className="space-y-3">
-                            {categories.map((category) => {
-                              const setting =
-                                autoPilotCategorySettings[category.id] ?? {
-                                  postsPerDay: 0,
-                                  enabled: true,
-                                };
-
-                              return (
-                                <div
-                                  key={category.id}
-                                  className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.03] p-5"
-                                >
-                                  <div>
-                                    <p className="font-medium">
-                                      {category.name}
-                                    </p>
-                                    <p className="mt-1 text-xs text-slate-500">
-                                      Daily publishing quantity
-                                    </p>
-                                  </div>
-
-                                  <div className="flex flex-wrap items-center gap-4">
-                                    <label className="flex items-center gap-2 text-sm text-slate-400">
-                                      <input
-                                        type="checkbox"
-                                        checked={setting.enabled}
-                                        onChange={(event) =>
-                                          updateCategorySetting(category.id, {
-                                            enabled: event.target.checked,
-                                          })
-                                        }
-                                        className="h-4 w-4 accent-blue-500"
-                                      />
-                                      Active
-                                    </label>
-
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      max="50"
-                                      step="1"
-                                      value={setting.postsPerDay}
-                                      onChange={(event) =>
-                                        updateCategorySetting(category.id, {
-                                          postsPerDay: Math.max(
-                                            0,
-                                            Math.min(
-                                              50,
-                                              Number(event.target.value) || 0
-                                            )
-                                          ),
-                                        })
-                                      }
-                                      disabled={!setting.enabled}
-                                      className="w-24 rounded-lg border border-white/10 bg-[#080b12] px-3 py-2 text-center text-sm outline-none focus:border-blue-500 disabled:opacity-40"
-                                    />
-                                    <span className="text-xs text-slate-500">
-                                      posts/day
-                                    </span>
-                                  </div>
-                                </div>
-                              );
-                            })}
-
-                            {categories.length === 0 && (
-                              <p className="text-sm text-slate-400">
-                                No categories were found in your database.
-                              </p>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5">
-                          <h3 className="font-semibold">
-                            Daily publishing hours
-                          </h3>
-                          <p className="mt-1 text-sm text-slate-400">
-                            Set the hours within which your daily posts
-                            should be distributed.
-                          </p>
-
-                          <div className="mt-5 grid gap-4 sm:grid-cols-2">
-                            <div>
-                              <label
-                                htmlFor="auto-pilot-start"
-                                className="mb-2 block text-sm text-slate-300"
-                              >
-                                Start time
-                              </label>
-                              <input
-                                id="auto-pilot-start"
-                                type="time"
-                                value={autoPilotStartTime}
-                                onChange={(event) =>
-                                  setAutoPilotStartTime(event.target.value)
-                                }
-                                className="w-full rounded-lg border border-white/10 bg-[#080b12] px-4 py-3 text-sm"
-                              />
-                            </div>
-
-                            <div>
-                              <label
-                                htmlFor="auto-pilot-end"
-                                className="mb-2 block text-sm text-slate-300"
-                              >
-                                End time
-                              </label>
-                              <input
-                                id="auto-pilot-end"
-                                type="time"
-                                value={autoPilotEndTime}
-                                onChange={(event) =>
-                                  setAutoPilotEndTime(event.target.value)
-                                }
-                                className="w-full rounded-lg border border-white/10 bg-[#080b12] px-4 py-3 text-sm"
-                              />
-                            </div>
-                          </div>
-
-                          <p className="mt-3 text-xs text-slate-500">
-                            Timezone: Africa/Lagos (WAT, UTC+1).
-                          </p>
-                        </div>
-
-                        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5">
-                          <h3 className="font-semibold">Daily summary</h3>
-                          <div className="mt-3 flex items-center justify-between">
-                            <span className="text-sm text-slate-400">
-                              Planned daily posts
-                            </span>
-                            <span className="text-2xl font-bold">
-                              {totalDailyPosts}
-                            </span>
-                          </div>
-                          <p className="mt-2 text-xs text-slate-500">
-                            This is your configured daily target, not a
-                            confirmation that posts are already scheduled.
-                          </p>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/10 pt-5">
-                          <p className="max-w-xl text-xs text-slate-500">
-                            Saving these settings does not start publishing
-                            immediately. The scheduling and publishing
-                            automation will be connected and tested separately.
-                          </p>
-
-                          <button
-                            type="button"
-                            onClick={saveAutoPilotSettings}
-                            disabled={autoPilotSaving || autoPilotLoading}
-                            className="rounded-xl bg-blue-600 px-6 py-3 text-sm font-semibold hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            {autoPilotSaving
-                              ? "Saving settings..."
-                              : "Save Auto-Pilot settings"}
-                          </button>
-                        </div>
-                      </>
-                    )}
+                      <p className="mt-2 text-sm text-slate-400">
+                        The old Facebook-only daily scheduler and its category preview have been removed from this dashboard.
+                        The new scheduler is being connected to its settings screen before it can be enabled.
+                      </p>
+                      <div className="mt-4 flex flex-wrap gap-3"><Link href="/auto-pilot" className="inline-flex rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-black hover:bg-emerald-400">Configure folder Auto-Pilot</Link><Link href="/shared-media" className="inline-flex rounded-lg border border-white/15 px-4 py-2.5 text-sm font-semibold hover:bg-white/5">Browse shared media folders</Link></div>
+                    </div>
                   </div>
                 )}
 
@@ -1496,14 +1510,157 @@ const totalDailyPosts = categories.reduce((total, category) => {
                       </button>
                     </div>
 
-                    <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5">
-                      <h3 className="font-semibold">Instagram Business</h3>
-                      <p className="mt-3 text-sm text-slate-400">
-                        Not connected yet
-                      </p>
-                      <span className="mt-5 inline-block rounded-full bg-amber-500/10 px-3 py-1 text-xs text-amber-400">
-                        Setup required
-                      </span>
+                    <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5 md:col-span-2">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h3 className="font-semibold">Available Facebook Pages</h3>
+                          <p className="mt-1 text-sm text-slate-400">
+                            Pages the configured Meta system user can access. Saving a connection does not switch the dashboard or change existing publishing settings.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={loadFacebookPages}
+                          disabled={facebookPagesLoading}
+                          className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold hover:bg-white/5 disabled:opacity-50"
+                        >
+                          {facebookPagesLoading ? "Refreshing..." : "Refresh Pages"}
+                        </button>
+                      </div>
+
+                      {facebookPagesLoading && facebookPages.length === 0 ? (
+                        <p className="mt-4 text-sm text-slate-400">Loading Pages from Meta...</p>
+                      ) : facebookPages.length === 0 ? (
+                        <p className="mt-4 text-sm text-slate-400">
+                          No accessible Pages are listed yet. Check the Meta system-user Page access, then refresh.
+                        </p>
+                      ) : (
+                        <div className="mt-4 divide-y divide-white/10">
+                          {facebookPages.map((page) => (
+                            <div key={page.id} className="flex flex-wrap items-center justify-between gap-3 py-4">
+                              <div className="min-w-0">
+                                <p className="font-medium">{page.name}</p>
+                                <p className="mt-1 text-xs text-slate-500">Page ID: {page.id}</p>
+                                {page.tasks.length > 0 && (
+                                  <p className="mt-1 text-xs text-slate-500">
+                                    Meta permissions: {page.tasks.join(", ")}
+                                  </p>
+                                )}
+                              </div>
+                              {page.connected ? (
+                                <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-xs text-emerald-400">
+                                  Connection saved
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => saveFacebookPageConnection(page.id)}
+                                  disabled={Boolean(facebookSavingPageId)}
+                                  className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  {facebookSavingPageId === page.id ? "Saving..." : "Save Page connection"}
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {facebookError && (
+                        <p role="alert" className="mt-3 text-sm text-amber-300">{facebookError}</p>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5 md:col-span-2">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h3 className="font-semibold">Instagram Business</h3>
+                          <p className="mt-1 text-sm text-slate-400">
+                            Instagram professional accounts linked to your accessible Facebook Pages.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={loadInstagramAccounts}
+                          disabled={instagramLoading}
+                          className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold hover:bg-white/5 disabled:opacity-50"
+                        >
+                          {instagramLoading ? "Checking..." : "Check Instagram"}
+                        </button>
+                      </div>
+
+                      {instagramLoading && instagramAccounts.length === 0 ? (
+                        <p className="mt-4 text-sm text-slate-400">Checking Meta for linked Instagram accounts...</p>
+                      ) : instagramAccounts.length === 0 ? (
+                        <p className="mt-4 text-sm text-slate-400">
+                          No linked Instagram professional accounts were found. The Instagram account must be Business or Creator and linked to a Facebook Page.
+                        </p>
+                      ) : (
+                        <div className="mt-4 divide-y divide-white/10">
+                          {instagramAccounts.map((account) => (
+                            <div key={account.id} className="flex flex-wrap items-center justify-between gap-3 py-4">
+                              <div className="min-w-0">
+                                <p className="font-medium">{account.username ? `@${account.username}` : "Instagram account"}</p>
+                                <p className="mt-1 text-xs text-slate-500">Linked Facebook Page: {account.pageName}</p>
+                              </div>
+                              {account.connected ? (
+                                <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-xs text-emerald-400">
+                                  Connection saved
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => saveInstagramConnection({ id: account.id, pageId: account.pageId })}
+                                  disabled={Boolean(instagramSavingId)}
+                                  className="rounded-lg bg-pink-600 px-4 py-2 text-sm font-semibold hover:bg-pink-500 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  {instagramSavingId === account.id ? "Saving..." : "Connect Instagram"}
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {instagramError && (
+                        <p role="alert" className="mt-3 text-sm text-amber-300">{instagramError}</p>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5 md:col-span-2">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h3 className="font-semibold">YouTube Channels</h3>
+                          <p className="mt-1 text-sm text-slate-400">Connect and manage multiple YouTube channels.</p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button type="button" onClick={loadYoutubeConnection} disabled={youtubeLoading} className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold hover:bg-white/5 disabled:opacity-50">
+                            {youtubeLoading ? "Checking..." : "Refresh"}
+                          </button>
+                          <a href="/api/auth/youtube" className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500">
+                            + Connect another YouTube account
+                          </a>
+                        </div>
+                      </div>
+                      {youtubeLoading && youtubeConnections.length === 0 ? (
+                        <p className="mt-4 text-sm text-slate-400">Loading connected channels...</p>
+                      ) : youtubeConnections.length === 0 ? (
+                        <p className="mt-4 text-sm text-slate-400">No YouTube channels connected yet.</p>
+                      ) : (
+                        <div className="mt-4 divide-y divide-white/10">
+                          {youtubeConnections.map((connection) => (
+                            <div key={connection.channelId} className="flex flex-wrap items-center justify-between gap-3 py-4">
+                              <div className="min-w-0">
+                                <p className="font-medium">{connection.channelTitle || "YouTube channel"}</p>
+                                <p className="mt-1 text-xs text-emerald-400">Connected</p>
+                                <p className="mt-1 text-xs text-slate-500">Channel ID: {connection.channelId}</p>
+                              </div>
+                              <button type="button" onClick={() => disconnectYoutube(connection.channelId)} disabled={Boolean(youtubeDisconnectingId)} className="rounded-lg border border-red-500/30 px-3 py-2 text-sm text-red-300 hover:bg-red-500/10 disabled:opacity-50">
+                                {youtubeDisconnectingId === connection.channelId ? "Disconnecting..." : "Disconnect"}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {youtubeError && <p role="alert" className="mt-3 text-sm text-amber-300">{youtubeError}</p>}
                     </div>
                   </div>
                 )}

@@ -58,8 +58,9 @@ export async function POST(request: Request) {
 
     const body = await request.json().catch(() => null);
     const contentId = body?.contentId;
+    const socialAccountId = body?.socialAccountId;
 
-    if (typeof contentId !== "string" || !contentId.trim()) {
+    if (typeof contentId !== "string" || !contentId.trim() || typeof socialAccountId !== "string" || !socialAccountId) {
       return NextResponse.json(
         { error: "A valid content ID is required." },
         { status: 400 }
@@ -74,6 +75,7 @@ export async function POST(request: Request) {
       .select("id, media_type")
       .eq("id", contentId)
       .eq("user_id", user.id)
+      .eq("social_account_id", socialAccountId)
       .single();
 
     if (contentError || !content) {
@@ -94,12 +96,13 @@ export async function POST(request: Request) {
       supabase,
       userId: user.id,
       contentId,
+      socialAccountId,
       ...(suppliedCaption ? { caption: suppliedCaption } : {}),
     });
 
     return NextResponse.json({
       success: true,
-      message: "Your video was sent to the Mr. Bean FanPage.",
+      message: "Your video was sent to the selected Facebook Page.",
       facebookVideoId: result.postId,
     });
   } catch (error) {

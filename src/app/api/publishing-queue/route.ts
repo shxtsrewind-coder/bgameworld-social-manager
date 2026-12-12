@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { userHasPermission } from "@/lib/auth/permissions";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const authClient = await createClient();
     const {
@@ -32,13 +32,29 @@ export async function GET() {
       );
     }
 
-    // Queue table access is intentionally restricted to service_role.
-    // Always scope this privileged read to the authenticated user's ID.
+    const socialAccountId = new URL(request.url).searchParams.get("socialAccountId");
+    if (!socialAccountId) {
+      return NextResponse.json({ error: "Choose a Facebook Page first." }, { status: 400 });
+    }
+
     const admin = createAdminClient();
+    const { data: account, error: accountError } = await admin
+      .from("social_accounts")
+      .select("id")
+      .eq("id", socialAccountId)
+      .eq("user_id", user.id)
+      .eq("platform", "facebook")
+      .eq("is_connected", true)
+      .maybeSingle();
+
+    if (accountError || !account) {
+      return NextResponse.json({ error: "That Facebook Page is not connected to this workspace." }, { status: 403 });
+    }
     const { data: queueRows, error: queueError } = await admin
       .from("publishing_queue")
       .select("id, content_id, scheduled_at, status, attempts, created_at")
       .eq("user_id", user.id)
+      .eq("social_account_id", socialAccountId)
       .in("status", ["scheduled", "processing", "failed"])
       .order("scheduled_at", { ascending: true })
       .limit(100);
@@ -59,6 +75,7 @@ export async function GET() {
         .from("content")
         .select("id, title, media_type")
         .eq("user_id", user.id)
+        .eq("social_account_id", socialAccountId)
         .in("id", contentIds);
 
       if (contentError) {
@@ -136,12 +153,25 @@ export async function PATCH(request: Request) {
       !body ||
       typeof body !== "object" ||
       typeof body.queueId !== "string" ||
+      typeof body.socialAccountId !== "string" ||
       !["cancel", "retry"].includes(body.action)
     ) {
       return NextResponse.json({ error: "A valid queue item and action are required." }, { status: 400 });
     }
 
     const admin = createAdminClient();
+    const { data: selectedAccount } = await admin
+      .from("social_accounts")
+      .select("id")
+      .eq("id", body.socialAccountId)
+      .eq("user_id", user.id)
+      .eq("platform", "facebook")
+      .eq("is_connected", true)
+      .maybeSingle();
+
+    if (!selectedAccount) {
+      return NextResponse.json({ error: "That Facebook Page is not connected to this workspace." }, { status: 403 });
+    }
 
     if (body.action === "cancel") {
       const { data, error } = await admin
@@ -152,6 +182,7 @@ export async function PATCH(request: Request) {
         })
         .eq("id", body.queueId)
         .eq("user_id", user.id)
+        .eq("social_account_id", body.socialAccountId)
         .in("status", ["scheduled", "failed"])
         .select("id")
         .maybeSingle();
@@ -186,6 +217,7 @@ export async function PATCH(request: Request) {
       .select("id, content_id, social_account_id, attempts")
       .eq("id", body.queueId)
       .eq("user_id", user.id)
+      .eq("social_account_id", body.socialAccountId)
       .eq("status", "failed")
       .maybeSingle();
 
@@ -206,6 +238,7 @@ export async function PATCH(request: Request) {
       .from("auto_pilot_settings")
       .select("enabled")
       .eq("user_id", user.id)
+      .eq("social_account_id", body.socialAccountId)
       .maybeSingle();
 
     if (settingsError) {
@@ -243,6 +276,7 @@ export async function PATCH(request: Request) {
       .select("id, status")
       .eq("id", queueItem.content_id)
       .eq("user_id", user.id)
+      .eq("social_account_id", body.socialAccountId)
       .maybeSingle();
 
     if (contentError) {
@@ -264,6 +298,7 @@ export async function PATCH(request: Request) {
       })
       .eq("id", queueItem.id)
       .eq("user_id", user.id)
+      .eq("social_account_id", body.socialAccountId)
       .eq("status", "failed")
       .select("id")
       .maybeSingle();

@@ -259,6 +259,7 @@ export async function processPublishingQueue({
         .from("auto_pilot_settings")
         .select("enabled")
         .eq("user_id", candidate.user_id)
+        .eq("social_account_id", candidate.social_account_id)
         .maybeSingle();
 
     if (settingsError) {
@@ -327,8 +328,7 @@ export async function processPublishingQueue({
       if (
         !account ||
         account.platform !== "facebook" ||
-        account.is_connected !== true ||
-        account.platform_account_id !== "1486405157887685"
+        account.is_connected !== true
       ) {
         throw new Error(
           "The scheduled Facebook Page is missing, disconnected, or does not match the configured Page.",
@@ -344,6 +344,7 @@ export async function processPublishingQueue({
         .from("auto_pilot_settings")
         .select("enabled")
         .eq("user_id", item.user_id)
+        .eq("social_account_id", item.social_account_id)
         .maybeSingle();
 
       if (latestSettingsError) {
@@ -381,6 +382,7 @@ export async function processPublishingQueue({
         supabase,
         userId: item.user_id,
         contentId: item.content_id,
+        socialAccountId: item.social_account_id,
         caption: item.caption ?? undefined,
       });
 
