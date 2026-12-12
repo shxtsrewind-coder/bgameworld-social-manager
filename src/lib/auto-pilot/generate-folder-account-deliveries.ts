@@ -126,6 +126,14 @@ export async function generateFolderAccountDeliveries({
       await renewSchedulerLock();
       const dateKey = localDateKey(now, setting.timezone);
       const scheduledAt = zonedInstant(dateKey, setting.posting_time, setting.timezone);
+
+      // Do not create today's batch before its configured local posting time.
+      // The cron must invoke this endpoint again after posting_time is reached.
+      if (now.getTime() < scheduledAt.getTime()) {
+        summary.skipped++;
+        continue;
+      }
+
       const { data: account, error: accountError } = await supabase
         .from("social_accounts").select("platform,is_connected")
         .eq("id", setting.social_account_id).eq("user_id", setting.user_id).maybeSingle();
