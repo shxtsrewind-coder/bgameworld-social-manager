@@ -49,10 +49,8 @@ export async function POST(request: Request) {
     const title = typeof body?.title === "string" ? body.title.trim().slice(0, 200) : "";
     const folderId = typeof body?.folderId === "string" ? body.folderId : null;
 
-    if (folderId) {
-      if (!UUID_PATTERN.test(folderId)) return NextResponse.json({ error: "Invalid folder." }, { status: 400 });
-      const { data: folder, error: folderError } = await supabase.from("media_folders").select("id").eq("id", folderId).eq("user_id", user.id).maybeSingle();
-      if (folderError || !folder) return NextResponse.json({ error: "Selected folder was not found." }, { status: 404 });
+    if (folderId && !UUID_PATTERN.test(folderId)) {
+      return NextResponse.json({ error: "Invalid folder." }, { status: 400 });
     }
 
     if (!UUID_PATTERN.test(assetId)) {
@@ -66,6 +64,13 @@ export async function POST(request: Request) {
 
     const storagePath = `${user.id}/shared/${assetId}/${details.safeFilename}`;
     const admin = createAdminClient();
+
+    if (folderId) {
+      const { data: folder, error: folderError } = await admin.from("media_folders")
+        .select("id").eq("id", folderId).eq("user_id", user.id).maybeSingle();
+      if (folderError) throw folderError;
+      if (!folder) return NextResponse.json({ error: "Selected folder was not found." }, { status: 404 });
+    }
 
     // Verify the object exists in the private bucket before registering metadata.
     const { data: objectInfo, error: objectError } = await admin.storage
@@ -128,27 +133,7 @@ export async function POST(request: Request) {
 
     if (insertError) throw insertError;
 
-    if (folderId) {
-      const { data: links, error: linksError } = await admin
-        .from("media_folder_accounts")
-        .select("social_account_id")
-        .eq("user_id", user.id)
-        .eq("folder_id", folderId)
-        .eq("enabled", true);
-      if (linksError) throw linksError;
-      if (links?.length) {
-        const targets = links.map((link) => ({
-          user_id: user.id,
-          media_asset_id: asset.id,
-          social_account_id: link.social_account_id,
-          status: "draft",
-        }));
-        const { error: targetError } = await admin
-          .from("media_asset_targets")
-          .upsert(targets, { onConflict: "media_asset_id,social_account_id", ignoreDuplicates: true });
-        if (targetError) throw targetError;
-      }
-    }
+
 
     return NextResponse.json({ success: true, asset });
   } catch (error) {
