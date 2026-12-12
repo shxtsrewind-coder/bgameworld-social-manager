@@ -164,7 +164,7 @@ export async function generateFolderAccountDeliveries({
       const { data: media, error: mediaError } = await supabase
         .from("content").select("id,media_type,media_path,created_at")
         .eq("user_id", setting.user_id).eq("category_id", setting.category_id)
-        .in("status", ["draft", "ready"]).not("media_path", "is", null)
+        .neq("status", "archived").not("media_path", "is", null)
         .in("media_type", account.platform === "youtube" ? ["video"] : ["image", "video"])
         .order("created_at", { ascending: true }).order("id", { ascending: true });
       if (mediaError) throw mediaError;
