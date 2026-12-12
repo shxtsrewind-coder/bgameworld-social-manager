@@ -28,6 +28,7 @@ type MediaAsset = {
   media_path: string;
   source_filename: string;
   media_type: string;
+  category_id: string | null;
 };
 
 type Post = {
@@ -94,6 +95,7 @@ export default function Dashboard() {
   const [posts, setPosts] = useState<Post[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>([]);
+  const [selectedLibraryFolderId, setSelectedLibraryFolderId] = useState<string | null>(null);
   const [publishingHistory, setPublishingHistory] = useState<PublishingHistoryRow[]>([]);
   const [queueEntries, setQueueEntries] = useState<QueueEntry[]>([]);
   const [queueActionId, setQueueActionId] = useState("");
@@ -684,9 +686,8 @@ export default function Dashboard() {
       const { data: imageData, error: imageError } =
         await supabase
           .from("content")
-          .select("id, title, media_path, source_filename, media_type")
+          .select("id, title, media_path, source_filename, media_type, category_id")
           .eq("user_id", user.id)
-          .eq("social_account_id", selectedSocialAccountId)
           .in("media_type", ["image", "video"])
           .not("media_path", "is", null)
           .not("source_filename", "is", null)
@@ -1721,34 +1722,76 @@ const totalDailyPosts = categories.reduce((total, category) => {
                 )}
 
                 {activePage === "Content library" && (
-                  <div className="mt-6 space-y-3">
+                  <div className="mt-6 space-y-4">
                     {loading ? (
-                      <p className="text-sm text-slate-400">Loading your content...</p>
-                    ) : posts.length === 0 ? (
-                      <p className="text-sm text-slate-400">No content found. Click Create Facebook post to begin.</p>
-                    ) : (
-                      posts.map((post) => (
-                        <div key={post.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/5 bg-white/[0.03] p-4">
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium">{post.title}</p>
-                            <p className="mt-1 text-xs text-slate-500">{post.category} · {post.mediaType} · {post.date}</p>
-                            {post.caption && <p className="mt-2 max-w-xl text-xs text-slate-400">{post.caption}</p>}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-full bg-white/5 px-3 py-1 text-xs capitalize text-slate-300">{post.status}</span>
-                            {isAdmin && post.status === "draft" && post.mediaPath && post.caption?.trim() && (
-                              <button onClick={() => publishPost(post.id)} disabled={publishingId === post.id || !facebookConnected} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40">
-                                {publishingId === post.id ? "Publishing..." : "Publish to Facebook"}
-                              </button>
-                            )}
-                            {post.status === "draft" && (
-                              <button onClick={() => deletePost(post.id)} disabled={deletingId === post.id || publishingId === post.id} className="rounded-lg px-3 py-2 text-xs text-red-400 hover:bg-red-500/10 disabled:opacity-50">
-                                {deletingId === post.id ? "Deleting..." : "Delete"}
-                              </button>
-                            )}
-                          </div>
+                      <p className="text-sm text-slate-400">Loading your folders...</p>
+                    ) : selectedLibraryFolderId ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedLibraryFolderId(null)}
+                          className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-sm text-slate-300 hover:bg-white/5"
+                        >
+                          ← All folders
+                        </button>
+                        <div>
+                          <h3 className="text-lg font-semibold">
+                            {categories.find((folder) => folder.id === selectedLibraryFolderId)?.name ?? "Folder"}
+                          </h3>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {mediaAssets.filter((asset) => asset.category_id === selectedLibraryFolderId).length} files in this folder
+                          </p>
                         </div>
-                      ))
+                        {mediaAssets.filter((asset) => (asset as MediaAsset & { category_id?: string }).category_id === selectedLibraryFolderId).length === 0 ? (
+                          <p className="rounded-xl border border-white/5 bg-white/[0.03] p-5 text-sm text-slate-400">This folder has no uploaded media yet.</p>
+                        ) : (
+                          <div className="space-y-2">
+                            {mediaAssets.filter((asset) => (asset as MediaAsset & { category_id?: string }).category_id === selectedLibraryFolderId).map((asset) => (
+                              <div key={asset.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-white/[0.03] p-4">
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-medium">{asset.source_filename || asset.title}</p>
+                                  <p className="mt-1 text-xs capitalize text-slate-500">{asset.media_type}</p>
+                                </div>
+                                <span className="rounded-full bg-white/5 px-3 py-1 text-xs text-slate-300">{asset.media_type}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div>
+                          <h3 className="text-lg font-semibold">Your content folders</h3>
+                          <p className="mt-1 text-sm text-slate-400">Only uploaded folders appear here. Open a folder to view its videos and images.</p>
+                        </div>
+                        {categories.filter((folder) => mediaAssets.some((asset) => (asset as MediaAsset & { category_id?: string }).category_id === folder.id)).length === 0 ? (
+                          <div className="rounded-xl border border-white/5 bg-white/[0.03] p-6">
+                            <p className="text-sm text-slate-300">No uploaded folders yet.</p>
+                            <p className="mt-1 text-xs text-slate-500">Use Upload media to add a folder. Your uploaded folders will appear here.</p>
+                          </div>
+                        ) : (
+                          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                            {categories.filter((folder) => mediaAssets.some((asset) => (asset as MediaAsset & { category_id?: string }).category_id === folder.id)).map((folder) => {
+                              const count = mediaAssets.filter((asset) => (asset as MediaAsset & { category_id?: string }).category_id === folder.id).length;
+                              return (
+                                <button
+                                  key={folder.id}
+                                  type="button"
+                                  onClick={() => setSelectedLibraryFolderId(folder.id)}
+                                  className="flex items-center gap-4 rounded-xl border border-white/10 bg-white/[0.03] p-5 text-left transition hover:border-emerald-400/40 hover:bg-white/[0.06]"
+                                >
+                                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-2xl">📁</span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-sm font-semibold text-white">{folder.name}</span>
+                                    <span className="mt-1 block text-xs text-slate-500">{count} {count === 1 ? "file" : "files"}</span>
+                                  </span>
+                                  <span className="text-slate-500">›</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
