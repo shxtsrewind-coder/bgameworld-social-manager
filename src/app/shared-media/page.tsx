@@ -180,15 +180,10 @@ export default function SharedMediaPage() {
         </div>
         <div className="mt-4">
           <label className="text-sm text-white/70">Selected folder</label>
-          <select value={selectedFolder} onChange={(e) => { const id=e.target.value; setSelectedFolder(id); setSelectedAccounts(assignments.filter((a) => a.folder_id === id && a.enabled).map((a) => a.social_account_id)); setSelectedAssets([]); }} className="mt-1 w-full rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white">
+          <select value={selectedFolder} onChange={(e) => { const id=e.target.value; setSelectedFolder(id); setSelectedAssets([]); }} className="mt-1 w-full rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white">
             <option value="">Choose a folder</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
           </select>
         </div>
-        {selectedFolder && <>
-          <p className="mt-4 text-sm font-medium">Publish this folder to:</p>
-          <div className="mt-2 grid gap-2 sm:grid-cols-3">{accounts.map((account) => <label key={account.id} className="flex items-center gap-2 rounded-lg border border-white/10 p-3 text-sm"><input type="checkbox" checked={selectedAccounts.includes(account.id)} onChange={(e) => setSelectedAccounts((old) => e.target.checked ? [...old, account.id] : old.filter((id) => id !== account.id))} /><span className="capitalize">{account.platform} · {account.account_name}</span></label>)}</div>
-          <button type="button" onClick={saveAssignments} disabled={folderBusy} className="mt-3 rounded-xl bg-white/10 px-4 py-2 text-sm hover:bg-white/15 disabled:opacity-40">Save folder accounts</button>
-        </>}
         <div className="mt-6 border-t border-white/10 pt-5">
           <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">Existing media ({assets.length})</h3><button type="button" onClick={() => void loadAssets().catch((e) => setError(e.message))} className="text-xs text-emerald-300">Refresh library</button></div>
           {assets.length === 0 ? <p className="mt-3 text-sm text-white/50">No media files found yet. Upload files in the separate section below.</p> : <div className="mt-3 grid gap-2 sm:grid-cols-2">
