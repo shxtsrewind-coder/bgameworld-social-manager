@@ -79,7 +79,7 @@ const navigation = [
   { name: "Content library", icon: "▤" },
   { name: "Upload media", icon: "⬆" },
   { name: "Auto-Pilot", icon: "✦" },
-undefined  { name: "Social accounts", icon: "◎" },
+{ name: "Social accounts", icon: "◎" },
   { name: "Publishing history", icon: "↗" },
 ];
 
