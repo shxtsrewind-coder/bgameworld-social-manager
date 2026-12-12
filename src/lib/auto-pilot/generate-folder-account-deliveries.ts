@@ -112,7 +112,17 @@ export async function generateFolderAccountDeliveries({
       summary.skipped++;
       continue;
     }
+    const renewSchedulerLock = async () => {
+      const { data: renewed, error: renewError } = await supabase.rpc(
+        "renew_folder_autopilot_scheduler_lock",
+        { p_setting_id: setting.id, p_token: lockToken, p_lease_seconds: 240 },
+      );
+      if (renewError) throw new Error(`Scheduler lock renewal failed: ${renewError.message}`);
+      if (!renewed) throw new Error("Scheduler lock expired or was lost; stopping this setting safely.");
+    };
+
     try {
+      await renewSchedulerLock();
       const dateKey = localDateKey(now, setting.timezone);
       const scheduledAt = zonedInstant(dateKey, setting.posting_time, setting.timezone);
       const { data: account, error: accountError } = await supabase
@@ -164,7 +174,8 @@ export async function generateFolderAccountDeliveries({
       const { data: media, error: mediaError } = await supabase
         .from("content").select("id,media_type,media_path,created_at")
         .eq("user_id", setting.user_id).eq("category_id", setting.category_id)
-        .neq("status", "archived").not("media_path", "is", null)
+        .in("status", ["draft", "ready", "published"])
+        .not("media_path", "is", null).neq("media_path", "")
         .in("media_type", account.platform === "youtube" ? ["video"] : ["image", "video"])
         .order("created_at", { ascending: true }).order("id", { ascending: true });
       if (mediaError) throw mediaError;
@@ -196,10 +207,12 @@ export async function generateFolderAccountDeliveries({
       }
 
       for (const item of selected) {
+        await renewSchedulerLock();
         const failed = history.find((row) =>
           row.content_id === item.id && row.rotation_number === rotation && row.status === "failed",
         );
         const caption = await generateCaption({ supabase, userId: setting.user_id, contentId: item.id });
+        await renewSchedulerLock();
 
         if (failed) {
           const { data: updated, error: updateError } = await supabase
