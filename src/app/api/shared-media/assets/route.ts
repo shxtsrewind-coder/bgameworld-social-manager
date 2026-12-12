@@ -51,10 +51,13 @@ export async function PATCH(request: Request) {
     if (!UUID.test(folderId) || !Array.isArray(assetIds) || assetIds.length < 1 || assetIds.some((id: unknown) => typeof id !== "string" || !UUID.test(id))) {
       return NextResponse.json({ error: "Choose a folder and at least one existing media file." }, { status: 400 });
     }
-    const { data: folder, error: folderError } = await supabase.from("media_folders").select("id").eq("id", folderId).eq("user_id", user.id).maybeSingle();
-    if (folderError || !folder) return NextResponse.json({ error: "Selected folder was not found." }, { status: 404 });
-
     const admin = createAdminClient();
+    // Validate through the admin client after authenticating the owner above;
+    // the user's RLS policy can hide their own folder from this route.
+    const { data: folder, error: folderError } = await admin.from("media_folders")
+      .select("id").eq("id", folderId).eq("user_id", user.id).maybeSingle();
+    if (folderError) throw folderError;
+    if (!folder) return NextResponse.json({ error: "Selected folder was not found." }, { status: 404 });
     const { data: assets, error: assetsError } = await admin.from("media_assets").select("id")
       .eq("user_id", user.id).eq("storage_bucket", SHARED_MEDIA_BUCKET).in("id", assetIds);
     if (assetsError) throw assetsError;
@@ -64,17 +67,6 @@ export async function PATCH(request: Request) {
       .eq("user_id", user.id).eq("storage_bucket", SHARED_MEDIA_BUCKET).in("id", assetIds);
     if (updateError) throw updateError;
 
-    const { data: linkedAccounts, error: linksError } = await admin.from("media_folder_accounts")
-      .select("social_account_id").eq("user_id", user.id).eq("folder_id", folderId).eq("enabled", true);
-    if (linksError) throw linksError;
-    if (linkedAccounts?.length) {
-      const targets = assetIds.flatMap((media_asset_id: string) => linkedAccounts.map((link) => ({
-        user_id: user.id, media_asset_id, social_account_id: link.social_account_id, status: "draft",
-      })));
-      const { error: targetsError } = await admin.from("media_asset_targets")
-        .upsert(targets, { onConflict: "media_asset_id,social_account_id", ignoreDuplicates: true });
-      if (targetsError) throw targetsError;
-    }
     return NextResponse.json({ success: true, movedCount: assetIds.length });
   } catch (error) {
     console.error("Existing media organization failed:", error);
