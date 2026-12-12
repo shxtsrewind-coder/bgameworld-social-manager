@@ -1,0 +1,278 @@
+-- Canonical folder/account Auto-Pilot foundation.
+-- Adds configuration and independent delivery history for original content.
+-- Does not alter the legacy Facebook publishing_queue or publish any content.
+
+begin;
+
+create table public.folder_account_autopilot_settings (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  category_id uuid not null references public.content_categories(id) on delete cascade,
+  social_account_id uuid not null references public.social_accounts(id) on delete cascade,
+  daily_videos integer not null default 0 check (daily_videos between 0 and 50),
+  daily_images integer not null default 0 check (daily_images between 0 and 50),
+  posting_time time without time zone not null default '08:00',
+  timezone text not null default 'Africa/Lagos',
+  enabled boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint folder_account_autopilot_settings_target_unique
+    unique (user_id, category_id, social_account_id),
+  constraint folder_account_autopilot_settings_nonzero_quota
+    check (daily_videos + daily_images > 0)
+);
+
+create index folder_account_autopilot_settings_enabled_idx
+  on public.folder_account_autopilot_settings (enabled, posting_time)
+  where enabled = true;
+
+create or replace function public.validate_folder_account_autopilot_setting()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_category_user uuid;
+  v_account_user uuid;
+  v_platform text;
+begin
+  select cc.user_id into v_category_user
+  from public.content_categories cc where cc.id = new.category_id;
+
+  select sa.user_id, sa.platform into v_account_user, v_platform
+  from public.social_accounts sa where sa.id = new.social_account_id;
+
+  if v_category_user is distinct from new.user_id then
+    raise exception 'Folder does not belong to this user';
+  end if;
+  if v_account_user is distinct from new.user_id then
+    raise exception 'Social account does not belong to this user';
+  end if;
+  if v_platform not in ('facebook', 'instagram', 'youtube') then
+    raise exception 'Unsupported Auto-Pilot platform: %', v_platform;
+  end if;
+  if v_platform = 'youtube' and new.daily_images <> 0 then
+    raise exception 'YouTube Auto-Pilot supports videos only';
+  end if;
+  if new.timezone is null or length(trim(new.timezone)) = 0
+     or not exists (select 1 from pg_catalog.pg_timezone_names z where z.name = new.timezone) then
+    raise exception 'A valid IANA timezone is required';
+  end if;
+  new.updated_at := pg_catalog.now();
+  return new;
+end;
+$$;
+
+create trigger folder_account_autopilot_settings_validate
+before insert or update on public.folder_account_autopilot_settings
+for each row execute function public.validate_folder_account_autopilot_setting();
+
+create table public.content_platform_deliveries (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  content_id uuid not null references public.content(id) on delete restrict,
+  category_id uuid not null references public.content_categories(id) on delete restrict,
+  social_account_id uuid not null references public.social_accounts(id) on delete restrict,
+  scheduled_at timestamptz not null,
+  caption text,
+  title text,
+  description text,
+  status text not null default 'scheduled'
+    check (status in ('scheduled','processing','published','failed','uncertain','cancelled')),
+  rotation_number integer not null default 1 check (rotation_number > 0),
+  attempts integer not null default 0 check (attempts >= 0),
+  claim_token uuid,
+  claim_expires_at timestamptz,
+  platform_post_id text,
+  last_error text,
+  published_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint content_platform_deliveries_rotation_unique
+    unique (content_id, social_account_id, rotation_number),
+  constraint content_platform_deliveries_claim_pair
+    check ((claim_token is null and claim_expires_at is null)
+        or (claim_token is not null and claim_expires_at is not null)),
+  constraint content_platform_deliveries_processing_claim
+    check (status <> 'processing' or claim_token is not null)
+);
+
+create index content_platform_deliveries_due_idx
+  on public.content_platform_deliveries (scheduled_at, created_at)
+  where status = 'scheduled';
+create index content_platform_deliveries_account_idx
+  on public.content_platform_deliveries (user_id, social_account_id, status);
+create index content_platform_deliveries_folder_idx
+  on public.content_platform_deliveries (user_id, category_id, social_account_id, rotation_number);
+
+create or replace function public.validate_content_platform_delivery()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_content_user uuid;
+  v_content_category uuid;
+  v_media_type text;
+  v_media_path text;
+  v_account_user uuid;
+  v_platform text;
+begin
+  select c.user_id, c.category_id, c.media_type, c.media_path
+    into v_content_user, v_content_category, v_media_type, v_media_path
+  from public.content c where c.id = new.content_id;
+
+  select sa.user_id, sa.platform into v_account_user, v_platform
+  from public.social_accounts sa where sa.id = new.social_account_id;
+
+  if v_content_user is distinct from new.user_id
+     or v_content_category is distinct from new.category_id then
+    raise exception 'Delivery content/folder does not match its user and category';
+  end if;
+  if v_account_user is distinct from new.user_id then
+    raise exception 'Destination account does not belong to this user';
+  end if;
+  if v_platform not in ('facebook','instagram','youtube') then
+    raise exception 'Unsupported delivery platform';
+  end if;
+  if v_media_path is null or length(trim(v_media_path)) = 0 then
+    raise exception 'Content has no stored media path';
+  end if;
+  if v_media_type not in ('image','video') then
+    raise exception 'Only image and video media are supported in this rollout';
+  end if;
+  if v_platform = 'youtube' and v_media_type <> 'video' then
+    raise exception 'YouTube deliveries must be videos';
+  end if;
+  if not exists (
+    select 1 from public.folder_account_autopilot_settings s
+    where s.user_id = new.user_id
+      and s.category_id = new.category_id
+      and s.social_account_id = new.social_account_id
+  ) then
+    raise exception 'Folder/account Auto-Pilot settings must exist before scheduling';
+  end if;
+  new.updated_at := pg_catalog.now();
+  return new;
+end;
+$$;
+
+create trigger content_platform_deliveries_validate
+before insert or update of user_id, content_id, category_id, social_account_id
+on public.content_platform_deliveries
+for each row execute function public.validate_content_platform_delivery();
+
+create table public.content_platform_delivery_history (
+  id bigint generated always as identity primary key,
+  delivery_id uuid not null references public.content_platform_deliveries(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  event text not null check (event in ('claimed','published','failed','marked_uncertain','retry_scheduled','cancelled')),
+  attempt_number integer not null default 0 check (attempt_number >= 0),
+  details jsonb not null default '{}'::jsonb check (jsonb_typeof(details) = 'object'),
+  created_at timestamptz not null default now()
+);
+create index content_platform_delivery_history_delivery_idx
+  on public.content_platform_delivery_history (delivery_id, created_at desc);
+
+alter table public.folder_account_autopilot_settings enable row level security;
+alter table public.content_platform_deliveries enable row level security;
+alter table public.content_platform_delivery_history enable row level security;
+
+revoke all on public.folder_account_autopilot_settings from anon, authenticated;
+revoke all on public.content_platform_deliveries from anon, authenticated;
+revoke all on public.content_platform_delivery_history from anon, authenticated;
+grant select, insert, update, delete on public.folder_account_autopilot_settings to service_role;
+grant select, insert, update, delete on public.content_platform_deliveries to service_role;
+grant select, insert on public.content_platform_delivery_history to service_role;
+grant usage, select on sequence public.content_platform_delivery_history_id_seq to service_role;
+
+create or replace function public.claim_due_content_platform_deliveries(
+  p_batch_size integer default 5,
+  p_lease_seconds integer default 300
+)
+returns setof public.content_platform_deliveries
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if p_batch_size < 1 or p_batch_size > 50
+     or p_lease_seconds < 30 or p_lease_seconds > 1800 then
+    raise exception 'Invalid delivery claim parameters';
+  end if;
+
+  return query
+  with candidates as (
+    select d.id
+    from public.content_platform_deliveries d
+    join public.content c on c.id = d.content_id and c.user_id = d.user_id
+    join public.social_accounts sa on sa.id = d.social_account_id and sa.user_id = d.user_id
+    where d.status = 'scheduled'
+      and d.scheduled_at <= pg_catalog.now()
+      and sa.is_connected = true
+      and c.media_path is not null
+      and (
+        (sa.platform in ('facebook','instagram') and c.media_type in ('image','video'))
+        or (sa.platform = 'youtube' and c.media_type = 'video')
+      )
+    order by d.scheduled_at, d.created_at
+    for update of d skip locked
+    limit p_batch_size
+  ),
+  claimed as (
+    update public.content_platform_deliveries d
+    set status = 'processing',
+        attempts = d.attempts + 1,
+        claim_token = gen_random_uuid(),
+        claim_expires_at = pg_catalog.now() + pg_catalog.make_interval(secs => p_lease_seconds),
+        updated_at = pg_catalog.now()
+    from candidates c
+    where d.id = c.id
+    returning d.*
+  ),
+  logged as (
+    insert into public.content_platform_delivery_history
+      (delivery_id, user_id, event, attempt_number, details)
+    select id, user_id, 'claimed', attempts, '{}'::jsonb from claimed
+    returning delivery_id
+  )
+  select claimed.* from claimed;
+end;
+$$;
+
+create or replace function public.recover_expired_content_platform_deliveries()
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_count integer;
+begin
+  with expired as (
+    update public.content_platform_deliveries d
+    set status = 'uncertain',
+        claim_token = null,
+        claim_expires_at = null,
+        last_error = 'Publishing lease expired; reconcile platform state before retrying.',
+        updated_at = pg_catalog.now()
+    where d.status = 'processing' and d.claim_expires_at < pg_catalog.now()
+    returning d.id, d.user_id, d.attempts
+  )
+  insert into public.content_platform_delivery_history
+    (delivery_id, user_id, event, attempt_number, details)
+  select id, user_id, 'marked_uncertain', attempts,
+         '{"reason":"expired_lease"}'::jsonb
+  from expired;
+
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+
+revoke all on function public.claim_due_content_platform_deliveries(integer,integer) from public, anon, authenticated;
+revoke all on function public.recover_expired_content_platform_deliveries() from public, anon, authenticated;
+grant execute on function public.claim_due_content_platform_deliveries(integer,integer) to service_role;
+grant execute on function public.recover_expired_content_platform_deliveries() to service_role;
+
+commit;
