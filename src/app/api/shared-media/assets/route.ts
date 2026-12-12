@@ -25,8 +25,8 @@ export async function GET() {
         .eq("user_id", user.id).eq("storage_bucket", SHARED_MEDIA_BUCKET)
         .order("created_at", { ascending: false }),
       admin.from("content")
-        .select("id,category_id,title,source_filename,media_type,media_path,status,created_at")
-        .eq("user_id", user.id).not("media_path", "is", null)
+        .select("id,category_id,title,source_filename,media_type,media_path,status,created_at,media_asset_id")
+        .eq("user_id", user.id).is("media_asset_id", null).not("media_path", "is", null)
         .in("status", ["draft", "ready", "published"])
         .order("created_at", { ascending: false }),
       admin.from("content_categories")
