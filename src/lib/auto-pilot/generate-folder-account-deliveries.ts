@@ -34,33 +34,7 @@ type Delivery = {
 
 const COUNTED_STATUSES = ["scheduled", "processing", "published", "uncertain"];
 
-function localDateKey(date: Date, timezone: string): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
-  }).formatToParts(date);
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day}`;
-}
-
-function zonedInstant(dateKey: string, time: string, timezone: string): Date {
-  const [year, month, day] = dateKey.split("-").map(Number);
-  const [hour, minute] = time.slice(0, 5).split(":").map(Number);
-  const target = Date.UTC(year, month - 1, day, hour, minute);
-  let guess = target;
-  for (let i = 0; i < 4; i++) {
-    const parts = new Intl.DateTimeFormat("en-GB", {
-      timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-    }).formatToParts(new Date(guess));
-    const v = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-    const represented = Date.UTC(
-      Number(v.year), Number(v.month) - 1, Number(v.day),
-      Number(v.hour), Number(v.minute), Number(v.second),
-    );
-    guess += target - represented;
-  }
-  return new Date(guess);
-}
+import { getPostingSlot } from "./posting-slot.mjs";
 
 function localDayBounds(dateKey: string, timezone: string) {
   const [year, month, day] = dateKey.split("-").map(Number);
@@ -124,15 +98,21 @@ export async function generateFolderAccountDeliveries({
 
     try {
       await renewSchedulerLock();
-      const dateKey = localDateKey(now, setting.timezone);
-      const scheduledAt = zonedInstant(dateKey, setting.posting_time, setting.timezone);
+      const postingSlot = getPostingSlot({
+        now,
+        postingTime: setting.posting_time,
+        timezone: setting.timezone,
+        graceMinutes: 30,
+      });
 
-      // Do not create today's batch before its configured local posting time.
-      // The cron must invoke this endpoint again after posting_time is reached.
-      if (now.getTime() < scheduledAt.getTime()) {
+      // Runs within 30 minutes of the posting time may catch up. If a run is
+      // later than that, prepare the next local day rather than publishing late.
+      if (!postingSlot) {
         summary.skipped++;
         continue;
       }
+
+      const { dateKey, scheduledAt } = postingSlot;
 
       const { data: account, error: accountError } = await supabase
         .from("social_accounts").select("platform,is_connected")
