@@ -166,7 +166,7 @@ export async function publishYouTubeContent({
   socialAccountId,
   title,
   description,
-  privacyStatus = "public",
+  privacyStatus = "private",
 }: {
   supabase: SupabaseClient;
   userId: string;
