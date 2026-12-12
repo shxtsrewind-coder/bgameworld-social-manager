@@ -1,5 +1,7 @@
 import "server-only";
 
+import { randomUUID } from "node:crypto";
+
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { generateCaption } from "@/lib/ai/generate-caption";
 
@@ -97,6 +99,19 @@ export async function generateFolderAccountDeliveries({
 
   for (const setting of (settings ?? []) as Setting[]) {
     summary.settingsProcessed++;
+    const lockToken = randomUUID();
+    const { data: acquired, error: lockError } = await supabase.rpc(
+      "acquire_folder_autopilot_scheduler_lock",
+      { p_setting_id: setting.id, p_token: lockToken, p_lease_seconds: 240 },
+    );
+    if (lockError) {
+      summary.errors.push(`Setting ${setting.id}: scheduler lock failed: ${lockError.message}`);
+      continue;
+    }
+    if (!acquired) {
+      summary.skipped++;
+      continue;
+    }
     try {
       const dateKey = localDateKey(now, setting.timezone);
       const scheduledAt = zonedInstant(dateKey, setting.posting_time, setting.timezone);
@@ -215,6 +230,14 @@ export async function generateFolderAccountDeliveries({
       if (!selected.length) summary.skipped++;
     } catch (err) {
       summary.errors.push(`Setting ${setting.id}: ${err instanceof Error ? err.message : "Unknown scheduling error"}`);
+    } finally {
+      const { error: releaseError } = await supabase.rpc(
+        "release_folder_autopilot_scheduler_lock",
+        { p_setting_id: setting.id, p_token: lockToken },
+      );
+      if (releaseError) {
+        summary.errors.push(`Setting ${setting.id}: could not release scheduler lock: ${releaseError.message}`);
+      }
     }
   }
   return summary;
