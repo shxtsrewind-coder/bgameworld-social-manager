@@ -14,6 +14,8 @@ create table public.folder_account_autopilot_settings (
   posting_time time without time zone not null default '08:00',
   timezone text not null default 'Africa/Lagos',
   enabled boolean not null default false,
+  scheduler_lock_token uuid,
+  scheduler_lock_expires_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint folder_account_autopilot_settings_target_unique
@@ -280,6 +282,61 @@ begin
   return v_count;
 end;
 $$;
+
+
+-- A per-setting expiring lease prevents overlapping cron invocations from
+-- selecting the same content before delivery rows have been inserted.
+create or replace function public.acquire_folder_autopilot_scheduler_lock(
+  p_setting_id uuid,
+  p_token uuid,
+  p_lease_seconds integer default 240
+)
+returns boolean
+language plpgsql
+security invoker
+set search_path = ''
+as $
+declare
+  v_updated integer;
+begin
+  if p_lease_seconds < 30 or p_lease_seconds > 900 then
+    raise exception 'Invalid scheduler lock lease';
+  end if;
+  update public.folder_account_autopilot_settings
+  set scheduler_lock_token = p_token,
+      scheduler_lock_expires_at = pg_catalog.now() + pg_catalog.make_interval(secs => p_lease_seconds)
+  where id = p_setting_id and enabled = true
+    and (scheduler_lock_token is null or scheduler_lock_expires_at < pg_catalog.now());
+  get diagnostics v_updated = row_count;
+  return v_updated = 1;
+end;
+$;
+
+create or replace function public.release_folder_autopilot_scheduler_lock(
+  p_setting_id uuid,
+  p_token uuid
+)
+returns boolean
+language plpgsql
+security invoker
+set search_path = ''
+as $
+declare
+  v_updated integer;
+begin
+  update public.folder_account_autopilot_settings
+  set scheduler_lock_token = null,
+      scheduler_lock_expires_at = null
+  where id = p_setting_id and scheduler_lock_token = p_token;
+  get diagnostics v_updated = row_count;
+  return v_updated = 1;
+end;
+$;
+
+revoke all on function public.acquire_folder_autopilot_scheduler_lock(uuid,uuid,integer) from public, anon, authenticated;
+revoke all on function public.release_folder_autopilot_scheduler_lock(uuid,uuid) from public, anon, authenticated;
+grant execute on function public.acquire_folder_autopilot_scheduler_lock(uuid,uuid,integer) to service_role;
+grant execute on function public.release_folder_autopilot_scheduler_lock(uuid,uuid) to service_role;
 
 revoke all on function public.claim_due_content_platform_deliveries(integer,integer) from public, anon, authenticated;
 revoke all on function public.recover_expired_content_platform_deliveries() from public, anon, authenticated;
