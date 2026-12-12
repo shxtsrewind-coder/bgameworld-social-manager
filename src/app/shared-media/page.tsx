@@ -9,7 +9,6 @@ type UploadItem = { id: string; file: File; folderId: string | null; progress: n
 type Folder = { id: string; parent_id: string | null; name: string };
 type Account = { id: string; platform: string; account_name: string; is_connected: boolean };
 type Assignment = { folder_id: string; social_account_id: string; enabled: boolean };
-type Account = { id: string; platform: string; account_name: string; is_connected: boolean };
 type Asset = { id: string; original_filename: string; title: string | null; media_type: string; mime_type: string; file_size_bytes: number; folder_id: string | null; previewUrl: string | null };
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
