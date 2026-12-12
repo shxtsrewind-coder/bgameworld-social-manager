@@ -4,6 +4,50 @@
 
 begin;
 
+-- Uploaded media belongs to the user's folder, not to a social account.
+alter table public.content
+  alter column social_account_id drop not null;
+
+drop policy if exists "Assigned users manage own content" on public.content;
+create policy "Assigned users manage own content"
+on public.content
+for all
+to authenticated
+using (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.user_roles ur
+    where ur.user_id = (select auth.uid())
+      and ur.role = any (array['owner','admin','editor'])
+  )
+  and (
+    social_account_id is null
+    or exists (
+      select 1 from public.social_accounts sa
+      where sa.id = content.social_account_id
+        and sa.user_id = (select auth.uid())
+        and sa.platform = 'facebook'
+    )
+  )
+)
+with check (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.user_roles ur
+    where ur.user_id = (select auth.uid())
+      and ur.role = any (array['owner','admin','editor'])
+  )
+  and (
+    social_account_id is null
+    or exists (
+      select 1 from public.social_accounts sa
+      where sa.id = content.social_account_id
+        and sa.user_id = (select auth.uid())
+        and sa.platform = 'facebook'
+    )
+  )
+);
+
 create table public.folder_account_autopilot_settings (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
