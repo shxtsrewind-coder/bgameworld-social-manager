@@ -1204,36 +1204,7 @@ const totalDailyPosts = categories.reduce((total, category) => {
               <h1 className="mt-1 text-xl font-bold">
                 {activePage}
               </h1>
-              <label className="mt-3 flex items-center gap-2 text-xs text-slate-400">
-                Facebook Page
-                <select
-                  value={selectedSocialAccountId}
-                  onChange={(event) => {
-                    autoPilotRequestId.current += 1;
-                    setAutoPilotLoading(true);
-                    setAutoPilotEnabled(false);
-                    setAutoPilotStartTime("08:00");
-                    setAutoPilotEndTime("20:00");
-                    setSelectedSocialAccountId(event.target.value);
-                    setPosts([]);
-                    setMediaAssets([]);
-                    setPublishingHistory([]);
-                    setQueueEntries([]);
-                    setAutoPilotCategorySettings({});
-                    setAutoPilotPreview(null);
-                    setAutoPilotError("");
-                    setAutoPilotSuccess("");
-                    setError("");
-                    setSuccess("");
-                  }}
-                  disabled={facebookPagesLoading || facebookPages.filter((page) => page.connected && page.socialAccountId).length === 0}
-                  className="rounded-lg border border-white/10 bg-[#080b12] px-3 py-2 text-sm text-white"
-                >
-                  {facebookPages.filter((page) => page.connected && page.socialAccountId).map((page) => (
-                    <option key={page.socialAccountId!} value={page.socialAccountId!}>{page.name}</option>
-                  ))}
-                </select>
-              </label>
+
             </div>
 
             <div className="flex items-center gap-3">
@@ -1315,10 +1286,12 @@ const totalDailyPosts = categories.reduce((total, category) => {
                     ["Scheduled posts", scheduled, "Waiting to publish"],
                     [
                       "Connected accounts",
-                      String(facebookPages.filter((page) => page.connected).length),
-                      facebookPages.filter((page) => page.connected).length === 1
-                        ? "Facebook Page connected"
-                        : "Facebook Pages connected",
+                      String(
+                        facebookPages.filter((page) => page.connected).length +
+                        instagramAccounts.filter((account) => account.connected).length +
+                        youtubeConnections.length
+                      ),
+                      "Across Facebook, Instagram and YouTube",
                     ],
                     ["Drafts", drafts.length, "Saved for publishing"],
                   ].map(([label, value, description]) => (
