@@ -61,7 +61,11 @@ export default function SharedMediaPage() {
   async function refreshWorkspace() { await Promise.all([loadFolders(), loadAssets()]); }
 
   useEffect(() => {
-    void refreshWorkspace().catch((e) => setError(e instanceof Error ? e.message : "Could not load your library."));
+    const timer = window.setTimeout(() => {
+      void refreshWorkspace().catch((e) => setError(e instanceof Error ? e.message : "Could not load your library."));
+    }, 0);
+
+    return () => window.clearTimeout(timer);
   }, []);
 
   async function organizeSelectedMedia() {
