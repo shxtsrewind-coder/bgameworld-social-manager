@@ -42,7 +42,9 @@ begin
   select sa.user_id, sa.platform into v_account_user, v_platform
   from public.social_accounts sa where sa.id = new.social_account_id;
 
-  if v_category_user is distinct from new.user_id then
+  -- Legacy Mr Bean/Puzzle categories are global rows with NULL user_id.
+  -- Permit those shared categories; enforce ownership for user-owned categories.
+  if v_category_user is not null and v_category_user <> new.user_id then
     raise exception 'Folder does not belong to this user';
   end if;
   if v_account_user is distinct from new.user_id then
@@ -192,7 +194,7 @@ create or replace function public.claim_due_content_platform_deliveries(
 )
 returns setof public.content_platform_deliveries
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $$
 begin
@@ -207,10 +209,16 @@ begin
     from public.content_platform_deliveries d
     join public.content c on c.id = d.content_id and c.user_id = d.user_id
     join public.social_accounts sa on sa.id = d.social_account_id and sa.user_id = d.user_id
+    join public.folder_account_autopilot_settings s
+      on s.user_id = d.user_id
+     and s.category_id = d.category_id
+     and s.social_account_id = d.social_account_id
+     and s.enabled = true
     where d.status = 'scheduled'
       and d.scheduled_at <= pg_catalog.now()
       and sa.is_connected = true
       and c.media_path is not null
+      and c.status <> 'archived'
       and (
         (sa.platform in ('facebook','instagram') and c.media_type in ('image','video'))
         or (sa.platform = 'youtube' and c.media_type = 'video')
