@@ -28,6 +28,7 @@ type MediaAsset = {
   media_path: string;
   source_filename: string;
   media_type: string;
+  category_id: string | null;
 };
 
 type Post = {
@@ -685,7 +686,7 @@ export default function Dashboard() {
       const { data: imageData, error: imageError } =
         await supabase
           .from("content")
-          .select("id, title, media_path, source_filename, media_type")
+          .select("id, title, media_path, source_filename, media_type, category_id")
           .eq("user_id", user.id)
           .in("media_type", ["image", "video"])
           .not("media_path", "is", null)
@@ -1738,8 +1739,7 @@ const totalDailyPosts = categories.reduce((total, category) => {
                             {categories.find((folder) => folder.id === selectedLibraryFolderId)?.name ?? "Folder"}
                           </h3>
                           <p className="mt-1 text-xs text-slate-500">
-                            {mediaAssets.filter((asset) => posts.some((post) => post.id === asset.id) === false).length === -1 ? "" : ""}
-                            {mediaAssets.filter((asset) => (asset as MediaAsset & { category_id?: string }).category_id === selectedLibraryFolderId).length} files in this folder
+                            {mediaAssets.filter((asset) => asset.category_id === selectedLibraryFolderId).length} files in this folder
                           </p>
                         </div>
                         {mediaAssets.filter((asset) => (asset as MediaAsset & { category_id?: string }).category_id === selectedLibraryFolderId).length === 0 ? (
