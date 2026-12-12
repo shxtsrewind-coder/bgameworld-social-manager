@@ -78,10 +78,8 @@ const navigation = [
   { name: "Overview", icon: "◫" },
   { name: "Content library", icon: "▤" },
   { name: "Upload media", icon: "⬆" },
-  { name: "Publishing queue", icon: "◷" },
   { name: "Auto-Pilot", icon: "✦" },
-  { name: "Calendar", icon: "▦" },
-  { name: "Social accounts", icon: "◎" },
+undefined  { name: "Social accounts", icon: "◎" },
   { name: "Publishing history", icon: "↗" },
 ];
 
@@ -1452,283 +1450,21 @@ const totalDailyPosts = categories.reduce((total, category) => {
                 </div>
 
                 {isAdmin && activePage === "Auto-Pilot" && (
-                  <div className="mt-6 space-y-6">
-                    <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-5">
-                      <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div>
-                          <h3 className="font-semibold">Daily Auto-Pilot</h3>
-                          <p className="mt-1 text-sm text-slate-400">
-                            Configure how your Facebook content should be
-                            scheduled throughout the day.
-                          </p>
-                        </div>
-
-                        <label className="flex cursor-pointer items-center gap-3">
-                          <span className="text-sm text-slate-300">
-                            {autoPilotEnabled ? "Enabled" : "Disabled"}
-                          </span>
-                          <input
-                            type="checkbox"
-                            checked={autoPilotEnabled}
-                            onChange={(event) => {
-                              setAutoPilotEnabled(event.target.checked);
-                              setAutoPilotSuccess("");
-                            }}
-                            className="h-5 w-5 accent-blue-500"
-                          />
-                        </label>
-                      </div>
-                    </div>
-
-
-                    <div className="rounded-xl border border-purple-500/30 bg-purple-500/5 p-5">
-                      <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div>
-                          <h3 className="font-semibold">Safe Auto-Pilot Preview</h3>
-                          <p className="mt-1 text-sm text-slate-400">
-                            Generate sample captions and proposed posting times. This preview does not add queue items or publish posts.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={runAutoPilotPreview}
-                          disabled={autoPilotPreviewLoading || autoPilotLoading}
-                          className="rounded-xl border border-purple-400/40 bg-purple-500/15 px-5 py-3 text-sm font-semibold text-purple-200 hover:bg-purple-500/25 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          {autoPilotPreviewLoading ? "Generating preview..." : "Generate Preview"}
-                        </button>
-                      </div>
-
-                      {autoPilotPreviewError && (
-                        <p className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
-                          {autoPilotPreviewError}
-                        </p>
-                      )}
-
-                      {autoPilotPreview && (
-                        <div className="mt-5 space-y-4">
-                          <div className="flex flex-wrap gap-3 text-xs">
-                            <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-emerald-300">Read-only preview</span>
-                            <span className="rounded-full bg-white/5 px-3 py-1 text-slate-300">Queue writes: {autoPilotPreview.databaseQueueWrites}</span>
-                            <span className="rounded-full bg-white/5 px-3 py-1 text-slate-300">Published: {autoPilotPreview.postsPublished}</span>
-                            <span className="rounded-full bg-white/5 px-3 py-1 text-slate-300">Auto-Pilot: {autoPilotPreview.autoPilotEnabled ? "On" : "Off"}</span>
-                          </div>
-
-                          {autoPilotPreview.previews.length === 0 ? (
-                            <p className="text-sm text-slate-300">
-                              No preview slots are available right now. Try again during the configured posting window (8:00 AM–8:00 PM WAT).
-                            </p>
-                          ) : (
-                            autoPilotPreview.previews.map((item, index) => (
-                              <div key={index} className="rounded-lg border border-white/10 bg-black/20 p-4">
-                                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                                  <span className="text-xs font-semibold uppercase tracking-wide text-purple-300">{item.category} · {item.mediaType}</span>
-                                  <span className="text-xs text-slate-400">
-                                    {new Date(item.proposedTime).toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos" })} WAT
-                                  </span>
-                                </div>
-                                <p className="text-sm leading-6 text-slate-200">{item.caption}</p>
-                              </div>
-                            ))
-                          )}
-
-                          {autoPilotPreview.errors.length > 0 && (
-                            <p className="text-sm text-amber-300">{autoPilotPreview.errors.join(" ")}</p>
-                          )}
-                          <p className="text-xs text-slate-500">{autoPilotPreview.note}</p>
-                        </div>
-                      )}
-                    </div>
-
-                    {autoPilotError && (
-                      <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
-                        {autoPilotError}
-                      </div>
-                    )}
-
-                    {autoPilotSuccess && (
-                      <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-300">
-                        {autoPilotSuccess}
-                      </div>
-                    )}
-
-                    {autoPilotLoading ? (
-                      <p className="text-sm text-slate-400">
-                        Loading your Auto-Pilot settings...
+                  <div className="mt-6 space-y-5">
+                    <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-5">
+                      <h3 className="font-semibold">Folder-based Auto-Pilot</h3>
+                      <p className="mt-2 text-sm text-slate-300">
+                        The active workflow uses one existing content folder, the social accounts you attach to it,
+                        and separate daily video/image quotas and posting times for each account.
                       </p>
-                    ) : (
-                      <>
-                        <div>
-                          <h3 className="mb-3 font-semibold">
-                            Daily content distribution
-                          </h3>
-                          <p className="mb-4 text-sm text-slate-400">
-                            Choose how many posts should be published from
-                            each category every day. Set a quantity of zero
-                            to exclude a category.
-                          </p>
-
-                          <div className="space-y-3">
-                            {categories.map((category) => {
-                              const setting =
-                                autoPilotCategorySettings[category.id] ?? {
-                                  postsPerDay: 0,
-                                  enabled: true,
-                                };
-
-                              return (
-                                <div
-                                  key={category.id}
-                                  className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.03] p-5"
-                                >
-                                  <div>
-                                    <p className="font-medium">
-                                      {category.name}
-                                    </p>
-                                    <p className="mt-1 text-xs text-slate-500">
-                                      Daily publishing quantity
-                                    </p>
-                                  </div>
-
-                                  <div className="flex flex-wrap items-center gap-4">
-                                    <label className="flex items-center gap-2 text-sm text-slate-400">
-                                      <input
-                                        type="checkbox"
-                                        checked={setting.enabled}
-                                        onChange={(event) =>
-                                          updateCategorySetting(category.id, {
-                                            enabled: event.target.checked,
-                                          })
-                                        }
-                                        className="h-4 w-4 accent-blue-500"
-                                      />
-                                      Active
-                                    </label>
-
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      max="50"
-                                      step="1"
-                                      value={setting.postsPerDay}
-                                      onChange={(event) =>
-                                        updateCategorySetting(category.id, {
-                                          postsPerDay: Math.max(
-                                            0,
-                                            Math.min(
-                                              50,
-                                              Number(event.target.value) || 0
-                                            )
-                                          ),
-                                        })
-                                      }
-                                      disabled={!setting.enabled}
-                                      className="w-24 rounded-lg border border-white/10 bg-[#080b12] px-3 py-2 text-center text-sm outline-none focus:border-blue-500 disabled:opacity-40"
-                                    />
-                                    <span className="text-xs text-slate-500">
-                                      posts/day
-                                    </span>
-                                  </div>
-                                </div>
-                              );
-                            })}
-
-                            {categories.length === 0 && (
-                              <p className="text-sm text-slate-400">
-                                No categories were found in your database.
-                              </p>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5">
-                          <h3 className="font-semibold">
-                            Daily publishing hours
-                          </h3>
-                          <p className="mt-1 text-sm text-slate-400">
-                            Set the hours within which your daily posts
-                            should be distributed.
-                          </p>
-
-                          <div className="mt-5 grid gap-4 sm:grid-cols-2">
-                            <div>
-                              <label
-                                htmlFor="auto-pilot-start"
-                                className="mb-2 block text-sm text-slate-300"
-                              >
-                                Start time
-                              </label>
-                              <input
-                                id="auto-pilot-start"
-                                type="time"
-                                value={autoPilotStartTime}
-                                onChange={(event) =>
-                                  setAutoPilotStartTime(event.target.value)
-                                }
-                                className="w-full rounded-lg border border-white/10 bg-[#080b12] px-4 py-3 text-sm"
-                              />
-                            </div>
-
-                            <div>
-                              <label
-                                htmlFor="auto-pilot-end"
-                                className="mb-2 block text-sm text-slate-300"
-                              >
-                                End time
-                              </label>
-                              <input
-                                id="auto-pilot-end"
-                                type="time"
-                                value={autoPilotEndTime}
-                                onChange={(event) =>
-                                  setAutoPilotEndTime(event.target.value)
-                                }
-                                className="w-full rounded-lg border border-white/10 bg-[#080b12] px-4 py-3 text-sm"
-                              />
-                            </div>
-                          </div>
-
-                          <p className="mt-3 text-xs text-slate-500">
-                            Timezone: Africa/Lagos (WAT, UTC+1).
-                          </p>
-                        </div>
-
-                        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5">
-                          <h3 className="font-semibold">Daily summary</h3>
-                          <div className="mt-3 flex items-center justify-between">
-                            <span className="text-sm text-slate-400">
-                              Planned daily posts
-                            </span>
-                            <span className="text-2xl font-bold">
-                              {totalDailyPosts}
-                            </span>
-                          </div>
-                          <p className="mt-2 text-xs text-slate-500">
-                            This is your configured daily target, not a
-                            confirmation that posts are already scheduled.
-                          </p>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/10 pt-5">
-                          <p className="max-w-xl text-xs text-slate-500">
-                            Saving these settings does not start publishing
-                            immediately. The scheduling and publishing
-                            automation will be connected and tested separately.
-                          </p>
-
-                          <button
-                            type="button"
-                            onClick={saveAutoPilotSettings}
-                            disabled={autoPilotSaving || autoPilotLoading}
-                            className="rounded-xl bg-blue-600 px-6 py-3 text-sm font-semibold hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            {autoPilotSaving
-                              ? "Saving settings..."
-                              : "Save Auto-Pilot settings"}
-                          </button>
-                        </div>
-                      </>
-                    )}
+                      <p className="mt-2 text-sm text-slate-400">
+                        The old Facebook-only daily scheduler and its category preview have been removed from this dashboard.
+                        The new scheduler is being connected to its settings screen before it can be enabled.
+                      </p>
+                      <Link href="/shared-media" className="mt-4 inline-flex rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-black hover:bg-emerald-400">
+                        Open shared media folders
+                      </Link>
+                    </div>
                   </div>
                 )}
 
