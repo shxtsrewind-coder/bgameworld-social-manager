@@ -1461,9 +1461,7 @@ const totalDailyPosts = categories.reduce((total, category) => {
                         The old Facebook-only daily scheduler and its category preview have been removed from this dashboard.
                         The new scheduler is being connected to its settings screen before it can be enabled.
                       </p>
-                      <Link href="/shared-media" className="mt-4 inline-flex rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-black hover:bg-emerald-400">
-                        Open shared media folders
-                      </Link>
+                      <div className="mt-4 flex flex-wrap gap-3"><Link href="/auto-pilot" className="inline-flex rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-black hover:bg-emerald-400">Configure folder Auto-Pilot</Link><Link href="/shared-media" className="inline-flex rounded-lg border border-white/15 px-4 py-2.5 text-sm font-semibold hover:bg-white/5">Browse shared media folders</Link></div>
                     </div>
                   </div>
                 )}
