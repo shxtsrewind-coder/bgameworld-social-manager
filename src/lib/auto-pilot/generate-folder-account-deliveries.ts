@@ -153,9 +153,13 @@ export async function generateFolderAccountDeliveries({
         const { data: todayMedia, error: todayMediaError } = await supabase
           .from("content").select("id,media_type").in("id", todayContentIds).eq("user_id", setting.user_id);
         if (todayMediaError) throw todayMediaError;
-        for (const item of todayMedia ?? []) {
-          if (item.media_type === "video") todayVideos++;
-          if (item.media_type === "image") todayImages++;
+        const mediaTypes = new Map((todayMedia ?? []).map((item) => [item.id, item.media_type]));
+        // Count delivery rows, not unique content IDs: the same item may legitimately
+        // appear in a later rotation on the same local day and still consumes quota.
+        for (const delivery of todayRows) {
+          const mediaType = mediaTypes.get(delivery.content_id);
+          if (mediaType === "video") todayVideos++;
+          if (mediaType === "image") todayImages++;
         }
       }
       const remainingVideos = Math.max(0, videoQuota - todayVideos);
