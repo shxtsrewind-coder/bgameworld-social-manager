@@ -34,7 +34,7 @@ type Delivery = {
 
 const COUNTED_STATUSES = ["scheduled", "processing", "published", "uncertain"];
 
-import { getPostingSlot } from "./posting-slot.mjs";
+import { getPostingSlot, zonedInstant } from "./posting-slot.mjs";
 
 function localDayBounds(dateKey: string, timezone: string) {
   const [year, month, day] = dateKey.split("-").map(Number);
