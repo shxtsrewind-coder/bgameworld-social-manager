@@ -517,6 +517,27 @@ update public.media_assets
 set category_id = folder_id
 where folder_id is not null;
 
+-- Register existing shared uploads in the same scheduler source as legacy content.
+insert into public.content (
+  user_id, category_id, title, media_type, media_path,
+  source_filename, status, social_account_id, media_asset_id
+)
+select
+  a.user_id, a.folder_id,
+  coalesce(nullif(a.title, ''), nullif(a.original_filename, ''), 'Untitled media'),
+  a.media_type, a.storage_path, a.original_filename, 'ready', null, a.id
+from public.media_assets a
+where a.folder_id is not null
+on conflict (media_asset_id) where media_asset_id is not null
+do update set
+  category_id = excluded.category_id,
+  title = excluded.title,
+  media_type = excluded.media_type,
+  media_path = excluded.media_path,
+  source_filename = excluded.source_filename,
+  status = case when public.content.status = 'archived' then 'ready' else public.content.status end,
+  updated_at = pg_catalog.now();
+
 revoke all on function public.sync_shared_media_asset_to_content() from public, anon, authenticated;
 
 commit;
