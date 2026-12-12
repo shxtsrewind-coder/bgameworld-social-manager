@@ -447,7 +447,7 @@ returns trigger
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $function$
 begin
   insert into public.content_categories (id, user_id, name)
   values (new.id, new.user_id, new.name)
@@ -455,7 +455,7 @@ begin
     set user_id = excluded.user_id, name = excluded.name;
   return new;
 end;
-$;
+$function$;
 
 drop trigger if exists media_folders_sync_content_category on public.media_folders;
 create trigger media_folders_sync_content_category
@@ -469,7 +469,7 @@ returns trigger
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $function$
 begin
   if new.folder_id is not null then
     if not exists (
@@ -504,7 +504,7 @@ begin
 
   return new;
 end;
-$;
+$function$;
 
 drop trigger if exists media_assets_sync_content on public.media_assets;
 create trigger media_assets_sync_content
