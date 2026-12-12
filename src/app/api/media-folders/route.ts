@@ -84,15 +84,6 @@ export async function PUT(request: Request) {
       const { error } = await admin.from("media_folder_accounts").insert(accountIds.map((social_account_id: string) => ({ user_id: user.id, folder_id: folderId, social_account_id, enabled: true })));
       if (error) throw error;
     }
-    if (accountIds.length) {
-      const { data: assets, error } = await admin.from("media_assets").select("id").eq("user_id", user.id).eq("folder_id", folderId);
-      if (error) throw error;
-      if (assets?.length) {
-        const targets = assets.flatMap((asset) => accountIds.map((social_account_id: string) => ({ user_id: user.id, media_asset_id: asset.id, social_account_id, status: "draft" })));
-        const { error: targetError } = await admin.from("media_asset_targets").upsert(targets, { onConflict: "media_asset_id,social_account_id", ignoreDuplicates: true });
-        if (targetError) throw targetError;
-      }
-    }
     return NextResponse.json({ success: true, assignedAccountIds: accountIds });
   } catch (error) {
     console.error("Folder account assignment failed:", error);
