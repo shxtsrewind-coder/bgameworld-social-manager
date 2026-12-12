@@ -17,13 +17,6 @@ type Category = {
   name: string;
 };
 
-type FacebookPageOption = {
-  id: string;
-  name: string;
-  connected: boolean;
-  socialAccountId: string | null;
-};
-
 type UploadStatus =
   | "ready"
   | "uploading"
@@ -127,7 +120,6 @@ function safePath(value: string): string {
 
 function getStoragePath(
   userId: string,
-  socialAccountId: string,
   category: string,
   file: File
 ): string {
@@ -139,7 +131,7 @@ function getStoragePath(
     .map(safePath)
     .join("/");
 
-  return `${userId}/${socialAccountId}/${safePath(category)}/${safeRelativePath}`;
+  return `${userId}/${safePath(category)}/${safeRelativePath}`;
 }
 
 export default function MediaLibraryPage() {
@@ -147,50 +139,12 @@ export default function MediaLibraryPage() {
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [queue, setQueue] = useState<UploadItem[]>([]);
-  const [facebookPages, setFacebookPages] = useState<FacebookPageOption[]>([]);
-  const [selectedSocialAccountId, setSelectedSocialAccountId] = useState("");
-  const [pagesLoading, setPagesLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [cleanupRunning, setCleanupRunning] = useState(false);
   const [cleanupResult, setCleanupResult] = useState("");
   const [cleanupError, setCleanupError] = useState("");
-
-  useEffect(() => {
-    let active = true;
-
-    async function loadFacebookPages() {
-      setPagesLoading(true);
-      try {
-        const response = await fetch("/api/auth/facebook", {
-          method: "GET",
-          credentials: "same-origin",
-          cache: "no-store",
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || "Could not load Facebook Pages.");
-        const connectedPages = (Array.isArray(result.pages) ? result.pages : [])
-          .filter((page: FacebookPageOption) => page.connected && page.socialAccountId);
-        if (!active) return;
-        setFacebookPages(connectedPages);
-        setSelectedSocialAccountId((current) =>
-          current && connectedPages.some((page: FacebookPageOption) => page.socialAccountId === current)
-            ? current
-            : connectedPages.find((page: FacebookPageOption) => page.id === "1486405157887685")?.socialAccountId
-              ?? connectedPages[0]?.socialAccountId
-              ?? ""
-        );
-      } catch (loadError) {
-        if (active) setError(loadError instanceof Error ? loadError.message : "Could not load Facebook Pages.");
-      } finally {
-        if (active) setPagesLoading(false);
-      }
-    }
-
-    void loadFacebookPages();
-    return () => { active = false; };
-  }, []);
 
   async function deleteStanfordTestVideos() {
     const confirmed = window.confirm(
@@ -333,15 +287,13 @@ export default function MediaLibraryPage() {
     userId: string,
     projectId: string,
     publishableKey: string,
-    categoryId: string,
-    socialAccountId: string
+    categoryId: string
   ) {
     const mediaType = getMediaType(item.file);
     const contentType = getContentType(item.file);
 
     const storagePath = getStoragePath(
       userId,
-      socialAccountId,
       item.category!,
       item.file
     );
@@ -448,7 +400,6 @@ export default function MediaLibraryPage() {
       .from("content")
       .select("id")
       .eq("user_id", userId)
-      .eq("social_account_id", socialAccountId)
       .eq("category_id", categoryId)
       .eq("media_path", storagePath)
       .limit(1);
@@ -470,7 +421,6 @@ export default function MediaLibraryPage() {
       .from("content")
       .insert({
         user_id: userId,
-        social_account_id: socialAccountId,
         category_id: categoryId,
         title,
         source_filename: item.file.name,
@@ -488,7 +438,6 @@ export default function MediaLibraryPage() {
             .from("content")
             .select("id")
             .eq("user_id", userId)
-            .eq("social_account_id", socialAccountId)
             .eq("media_path", storagePath)
             .limit(1)
             .maybeSingle();
@@ -512,11 +461,6 @@ export default function MediaLibraryPage() {
 
   async function startUploads() {
     if (uploading) return;
-
-    if (!selectedSocialAccountId) {
-      setError("Connect a Facebook Page before uploading media.");
-      return;
-    }
 
     setError("");
     setMessage("");
@@ -643,8 +587,7 @@ export default function MediaLibraryPage() {
             user.id,
             projectId,
             publishableKey,
-            categoryId,
-            selectedSocialAccountId
+            categoryId
           );
 
           updateItem(item.id, {
@@ -738,33 +681,9 @@ export default function MediaLibraryPage() {
           </h1>
 
           <p className="mt-2 text-sm text-slate-400">
-            Upload media into the selected Facebook Page’s separate content library.
+            Upload folders into your shared media library. Attach social accounts later in Auto-Pilot.
           </p>
         </div>
-
-        <section className="mb-6 rounded-2xl border border-slate-800 bg-[#111827] p-6">
-          <label htmlFor="upload-facebook-page" className="mb-2 block text-sm font-semibold text-slate-200">
-            Upload to Facebook Page
-          </label>
-          <select
-            id="upload-facebook-page"
-            value={selectedSocialAccountId}
-            onChange={(event) => setSelectedSocialAccountId(event.target.value)}
-            disabled={pagesLoading || uploading || queue.length > 0}
-            className="w-full max-w-xl rounded-xl border border-slate-700 bg-[#0b1220] px-4 py-3 text-sm text-white disabled:opacity-60"
-          >
-            <option value="">Select a connected Page</option>
-            {facebookPages.map((page) => (
-              <option key={page.socialAccountId} value={page.socialAccountId!}>{page.name}</option>
-            ))}
-          </select>
-          <p className="mt-2 text-xs text-slate-500">
-            {pagesLoading ? "Loading connected Pages…" : queue.length > 0 ? "Clear the upload queue before changing Pages." : "Uploads and media records will belong only to this Page."}
-          </p>
-          {!pagesLoading && facebookPages.length === 0 && (
-            <p className="mt-3 text-sm text-amber-300">No connected Facebook Pages were found. Connect a Page first.</p>
-          )}
-        </section>
 
         {selectedSocialAccountId === "4973fa53-a389-4e22-a95b-8450473f113a" && (
           <section className="mb-6 rounded-2xl border border-amber-700/50 bg-amber-950/20 p-6">
@@ -799,7 +718,7 @@ export default function MediaLibraryPage() {
           <div className="mt-4 space-y-2 text-sm text-slate-300">
             <p>• Existing folders such as MR. BEAN and MrBean-Puzzle-Pack continue to work.</p>
             <p>• New folders such as BETA HOMES or Stanford_Prison 2 are recognised automatically.</p>
-            <p>• Uploads are saved only to the Facebook Page selected above.</p>
+            <p>• Uploads are saved to the folder, not assigned to a social account.</p>
           </div>
 
           <input
@@ -904,7 +823,7 @@ export default function MediaLibraryPage() {
                   <button
                     type="button"
                     onClick={startUploads}
-                    disabled={uploading || readyCount === 0 || !selectedSocialAccountId}
+                    disabled={uploading || readyCount === 0}
                   className="rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-black hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                     {uploading ? "Uploading..." : "Start uploads"}
