@@ -20,12 +20,12 @@ export async function GET() {
     const [{ data: folders, error: folderError }, { data: accounts, error: accountError }, { data: assignments, error: assignmentError }] = await Promise.all([
       admin.from("media_folders").select("id,parent_id,name,created_at").eq("user_id", user.id).order("name"),
       admin.from("social_accounts").select("id,platform,account_name,is_connected").eq("user_id", user.id).eq("is_connected", true).in("platform", ["facebook","instagram","youtube"]).order("platform"),
-      admin.from("media_folder_accounts").select("id,folder_id,social_account_id,enabled").eq("user_id", user.id),
+      admin.from("folder_account_autopilot_settings").select("id,category_id,social_account_id,enabled,daily_videos,daily_images,posting_time,timezone").eq("user_id", user.id),
     ]);
     if (folderError) throw folderError;
     if (accountError) throw accountError;
     if (assignmentError) throw assignmentError;
-    return NextResponse.json({ folders: folders ?? [], accounts: accounts ?? [], assignments: assignments ?? [] });
+    return NextResponse.json({ folders: folders ?? [], accounts: accounts ?? [], assignments: (assignments ?? []).map((item) => ({ ...item, folder_id: item.category_id })) });
   } catch (error) {
     console.error("Folder listing failed:", error);
     return NextResponse.json({ error: error instanceof Error ? error.message : "Could not load folders and connected accounts." }, { status: 500 });
@@ -78,13 +78,37 @@ export async function PUT(request: Request) {
       if (error) throw error;
       if ((validAccounts ?? []).length !== accountIds.length) return NextResponse.json({ error: "One or more selected accounts are not connected to this workspace." }, { status: 400 });
     }
-    const { error: deleteError } = await admin.from("media_folder_accounts").delete().eq("user_id", user.id).eq("folder_id", folderId);
-    if (deleteError) throw deleteError;
-    if (accountIds.length) {
-      const { error } = await admin.from("media_folder_accounts").insert(accountIds.map((social_account_id: string) => ({ user_id: user.id, folder_id: folderId, social_account_id, enabled: true })));
+    const { data: currentSettings, error: currentError } = await admin.from("folder_account_autopilot_settings")
+      .select("id,social_account_id,daily_videos,daily_images,posting_time,timezone")
+      .eq("user_id", user.id).eq("category_id", folderId);
+    if (currentError) throw currentError;
+    const selected = new Set(accountIds as string[]);
+    const deselectedIds = (currentSettings ?? []).filter((item) => !selected.has(item.social_account_id)).map((item) => item.id);
+    if (deselectedIds.length) {
+      const { error } = await admin.from("folder_account_autopilot_settings").update({ enabled: false }).in("id", deselectedIds);
       if (error) throw error;
     }
-    return NextResponse.json({ success: true, assignedAccountIds: accountIds });
+    if (accountIds.length) {
+      const existingByAccount = new Map((currentSettings ?? []).map((item) => [item.social_account_id, item]));
+      const rows = accountIds.map((social_account_id: string) => {
+        const previous = existingByAccount.get(social_account_id);
+        const platform = (validAccounts ?? []).find((account) => account.id === social_account_id);
+        return {
+          user_id: user.id,
+          category_id: folderId,
+          social_account_id,
+          daily_videos: previous?.daily_videos ?? 3,
+          daily_images: platform?.platform === "youtube" ? 0 : (previous?.daily_images ?? 2),
+          posting_time: previous?.posting_time ?? "08:00",
+          timezone: previous?.timezone ?? "Africa/Lagos",
+          enabled: previous?.enabled ?? false,
+        };
+      });
+      const { error } = await admin.from("folder_account_autopilot_settings")
+        .upsert(rows, { onConflict: "user_id,category_id,social_account_id" });
+      if (error) throw error;
+    }
+    return NextResponse.json({ success: true, assignedAccountIds: accountIds, note: "Accounts linked. Review each account's quota and enable Auto-Pilot in the Auto-Pilot page." });
   } catch (error) {
     console.error("Folder account assignment failed:", error);
     return NextResponse.json({ error: error instanceof Error ? error.message : "Could not save folder account assignments." }, { status: 500 });
