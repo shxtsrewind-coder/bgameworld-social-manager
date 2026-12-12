@@ -9,7 +9,7 @@ type UploadItem = { id: string; file: File; folderId: string | null; progress: n
 type Folder = { id: string; parent_id: string | null; name: string };
 type Account = { id: string; platform: string; account_name: string; is_connected: boolean };
 type Assignment = { folder_id: string; social_account_id: string; enabled: boolean };
-type Asset = { id: string; original_filename: string; title: string | null; media_type: string; mime_type: string; file_size_bytes: number; folder_id: string | null; previewUrl: string | null };
+type Asset = { id: string; original_filename: string; title: string | null; media_type: string; mime_type: string; file_size_bytes: number; folder_id: string | null; folderName?: string | null; previewUrl: string | null; source: "shared" | "legacy"; legacyStatus?: string };
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = [".mp4", ".mov", ".m4v", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".avif"];
@@ -44,6 +44,7 @@ export default function SharedMediaPage() {
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Could not load existing media.");
     setAssets(result.assets || []);
+    setSelectedAssets((current) => current.filter((id) => (result.assets || []).some((asset: Asset) => asset.id === id && asset.source === "shared")));
   }
   async function refreshWorkspace() { await Promise.all([loadFolders(), loadAssets()]); }
 
@@ -195,15 +196,15 @@ export default function SharedMediaPage() {
           </div>}
         </div>
         <div className="mt-6 border-t border-white/10 pt-5">
-          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">Existing media ({assets.length})</h3><button type="button" onClick={() => void loadAssets().catch((e) => setError(e.message))} className="text-xs text-emerald-300">Refresh library</button></div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">All media ({assets.length})</h3><button type="button" onClick={() => void loadAssets().catch((e) => setError(e.message))} className="text-xs text-emerald-300">Refresh library</button></div>
           {assets.length === 0 ? <p className="mt-3 text-sm text-white/50">No media files found yet. Upload files in the separate section below.</p> : <div className="mt-3 grid gap-2 sm:grid-cols-2">
-            {assets.map((asset) => <label key={asset.id} className="flex min-w-0 items-center gap-3 rounded-xl border border-white/10 bg-black/20 p-3">
-              <input type="checkbox" checked={selectedAssets.includes(asset.id)} onChange={(e) => setSelectedAssets((old) => e.target.checked ? [...old, asset.id] : old.filter((id) => id !== asset.id))} />
+            {assets.map((asset) => <label key={`${asset.source}:${asset.id}`} className="flex min-w-0 items-center gap-3 rounded-xl border border-white/10 bg-black/20 p-3">
+              {asset.source === "shared" ? <input type="checkbox" checked={selectedAssets.includes(asset.id)} onChange={(e) => setSelectedAssets((old) => e.target.checked ? [...old, asset.id] : old.filter((id) => id !== asset.id))} /> : <span className="w-4 shrink-0 text-center text-xs text-white/35">•</span>}
               {asset.previewUrl && asset.media_type === "image" ? <img src={asset.previewUrl} alt="" className="h-14 w-14 rounded-lg object-cover" /> : <div className="flex h-14 w-14 items-center justify-center rounded-lg bg-white/10 text-xs uppercase">{asset.media_type}</div>}
-              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{asset.title || asset.original_filename}</span><span className="block truncate text-xs text-white/45">{asset.original_filename} · {(asset.file_size_bytes / (1024 * 1024)).toFixed(1)} MB</span><span className="block text-xs text-emerald-300">{asset.folder_id ? folders.find((f) => f.id === asset.folder_id)?.name || "In a folder" : "Unorganized"}</span></span>
+              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{asset.title || asset.original_filename}</span><span className="block truncate text-xs text-white/45">{asset.original_filename} · {(asset.file_size_bytes / (1024 * 1024)).toFixed(1)} MB</span><span className="block text-xs text-emerald-300">{asset.source === "legacy" ? `${asset.folderName || "Original library"} · Original file` : asset.folder_id ? folders.find((f) => f.id === asset.folder_id)?.name || "In a folder" : "Unorganized"}</span>{asset.source === "legacy" && <span className="block text-[11px] text-white/35">Existing publishing history preserved · {asset.legacyStatus || "legacy"}</span>}</span>
             </label>)}
           </div>}
-          <button type="button" onClick={organizeSelectedMedia} disabled={!selectedFolder || !selectedAssets.length || folderBusy} className="mt-4 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-black disabled:opacity-40">Add selected media to folder ({selectedAssets.length})</button>
+          <button type="button" onClick={organizeSelectedMedia} disabled={!selectedFolder || !selectedAssets.length || folderBusy} className="mt-4 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-black disabled:opacity-40">Organize selected new uploads ({selectedAssets.length})</button>
         </div>
       </section>
 
