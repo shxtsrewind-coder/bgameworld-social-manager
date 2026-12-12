@@ -18,7 +18,7 @@ export async function GET(request: Request) {
     const supabase = createAdminClient();
     after(async () => {
       try {
-        const summary = await processContentPlatformDeliveries({ supabase, batchSize: 3 });
+        const summary = await processContentPlatformDeliveries({ supabase, batchSize: 1 });
         console.info("Folder/account delivery publishing completed:", summary);
       } catch (error) {
         console.error("Folder/account delivery publishing failed:", error);
