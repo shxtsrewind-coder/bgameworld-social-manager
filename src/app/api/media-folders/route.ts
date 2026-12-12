@@ -84,13 +84,15 @@ export async function PUT(request: Request) {
     if (categoryError) throw categoryError;
     const folderExists = Boolean(folder || (category && (category.user_id === user.id || ["Mr Bean", "Puzzle"].includes(category.name))));
     if (!folderExists) return NextResponse.json({ error: "Folder was not found." }, { status: 404 });
+    let validAccounts: Array<{ id: string; platform: string }> = [];
     if (accountIds.length) {
-      const { data: validAccounts, error } = await admin.from("social_accounts").select("id,platform").eq("user_id", user.id).eq("is_connected", true).in("platform", ["facebook","instagram","youtube"]).in("id", accountIds);
+      const { data, error } = await admin.from("social_accounts").select("id,platform").eq("user_id", user.id).eq("is_connected", true).in("platform", ["facebook","instagram","youtube"]).in("id", accountIds);
       if (error) throw error;
-      if ((validAccounts ?? []).length !== accountIds.length) return NextResponse.json({ error: "One or more selected accounts are not connected to this workspace." }, { status: 400 });
+      validAccounts = data ?? [];
+      if (validAccounts.length !== accountIds.length) return NextResponse.json({ error: "One or more selected accounts are not connected to this workspace." }, { status: 400 });
     }
     const { data: currentSettings, error: currentError } = await admin.from("folder_account_autopilot_settings")
-      .select("id,social_account_id,daily_videos,daily_images,posting_time,timezone")
+      .select("id,social_account_id,daily_videos,daily_images,posting_time,timezone,enabled")
       .eq("user_id", user.id).eq("category_id", folderId);
     if (currentError) throw currentError;
     const selected = new Set(accountIds as string[]);
