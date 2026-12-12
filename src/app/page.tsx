@@ -242,7 +242,7 @@ export default function Dashboard() {
     } finally {
       setFacebookPagesLoading(false);
     }
-  }, []);
+  }, [setSelectedSocialAccountId]);
 
   const saveFacebookPageConnection = useCallback(async (pageId: string) => {
     setFacebookSavingPageId(pageId);
@@ -273,7 +273,7 @@ export default function Dashboard() {
     } finally {
       setFacebookSavingPageId("");
     }
-  }, [loadFacebookPages]);
+  }, [loadFacebookPages, setSuccess]);
 
   const loadInstagramAccounts = useCallback(async () => {
     setInstagramLoading(true);
@@ -338,7 +338,7 @@ export default function Dashboard() {
     } finally {
       setInstagramSavingId("");
     }
-  }, [loadInstagramAccounts]);
+  }, [loadInstagramAccounts, setSuccess]);
 
 
   const loadYoutubeConnection = useCallback(async () => {
@@ -374,7 +374,7 @@ export default function Dashboard() {
     } finally {
       setYoutubeDisconnectingId("");
     }
-  }, [loadYoutubeConnection]);
+  }, [loadYoutubeConnection, setSuccess]);
 
   const loadAutoPilotSettings = useCallback(async () => {
     if (!selectedSocialAccountId) return;
@@ -588,7 +588,13 @@ export default function Dashboard() {
   }, [isAdmin, checkFacebookConnection, loadFacebookPages, loadInstagramAccounts, loadYoutubeConnection]);
 
   useEffect(() => {
-    if (isAdmin && selectedSocialAccountId) void loadAutoPilotSettings();
+    if (!isAdmin || !selectedSocialAccountId) return;
+
+    const timer = window.setTimeout(() => {
+      void loadAutoPilotSettings();
+    }, 0);
+
+    return () => window.clearTimeout(timer);
   }, [isAdmin, selectedSocialAccountId, loadAutoPilotSettings]);
 
   // Load categories, saved posts, and uploaded media.
