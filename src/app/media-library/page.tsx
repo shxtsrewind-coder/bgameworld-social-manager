@@ -685,25 +685,6 @@ export default function MediaLibraryPage() {
           </p>
         </div>
 
-        {selectedSocialAccountId === "4973fa53-a389-4e22-a95b-8450473f113a" && (
-          <section className="mb-6 rounded-2xl border border-amber-700/50 bg-amber-950/20 p-6">
-            <h2 className="text-base font-semibold text-amber-200">Test media cleanup</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-300">
-              This removes only the 15 Stanford Prison 2 test videos (Short01.mp4–Short15.mp4) uploaded to Beta Homes. The Stanford Prison 2 campaign category will also be deleted once it is empty. Other Page media and queued content are not targeted.
-            </p>
-            <button
-              type="button"
-              onClick={deleteStanfordTestVideos}
-              disabled={cleanupRunning || uploading}
-              className="mt-4 rounded-xl border border-red-500/60 bg-red-500/10 px-5 py-3 text-sm font-semibold text-red-200 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {cleanupRunning ? "Checking and deleting test videos…" : "Delete the 15 test videos"}
-            </button>
-            {cleanupResult && <p className="mt-3 text-sm text-emerald-300">{cleanupResult}</p>}
-            {cleanupError && <p className="mt-3 text-sm text-red-300">{cleanupError}</p>}
-          </section>
-        )}
-
         <section className="rounded-2xl border border-slate-800 bg-[#111827] p-6">
           <h2 className="text-lg font-semibold">
             Select your campaign folders
