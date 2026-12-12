@@ -98,6 +98,8 @@ create table public.content_platform_deliveries (
   updated_at timestamptz not null default now(),
   constraint content_platform_deliveries_rotation_unique
     unique (content_id, social_account_id, rotation_number),
+  constraint content_platform_deliveries_user_id_id_unique
+    unique (user_id, id),
   constraint content_platform_deliveries_account_owner_fk
     foreign key (user_id, social_account_id)
     references public.social_accounts(user_id, id) on delete restrict,
@@ -175,8 +177,11 @@ for each row execute function public.validate_content_platform_delivery();
 
 create table public.content_platform_delivery_history (
   id bigint generated always as identity primary key,
-  delivery_id uuid not null references public.content_platform_deliveries(id) on delete cascade,
+  delivery_id uuid not null,
   user_id uuid not null references auth.users(id) on delete cascade,
+  constraint content_platform_delivery_history_owner_fk
+    foreign key (user_id, delivery_id)
+    references public.content_platform_deliveries(user_id, id) on delete cascade,
   event text not null check (event in ('claimed','published','failed','marked_uncertain','retry_scheduled','cancelled')),
   attempt_number integer not null default 0 check (attempt_number >= 0),
   details jsonb not null default '{}'::jsonb check (jsonb_typeof(details) = 'object'),
