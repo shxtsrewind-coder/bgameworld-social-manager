@@ -321,7 +321,7 @@ returns boolean
 language plpgsql
 security invoker
 set search_path = ''
-as $
+as $$
 declare
   v_updated integer;
 begin
@@ -337,7 +337,7 @@ begin
   get diagnostics v_updated = row_count;
   return v_updated = 1;
 end;
-$;
+$$;
 
 create or replace function public.release_folder_autopilot_scheduler_lock(
   p_setting_id uuid,
