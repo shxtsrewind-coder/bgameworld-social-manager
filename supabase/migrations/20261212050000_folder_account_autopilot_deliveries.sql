@@ -92,6 +92,9 @@ create table public.content_platform_deliveries (
   updated_at timestamptz not null default now(),
   constraint content_platform_deliveries_rotation_unique
     unique (content_id, social_account_id, rotation_number),
+  constraint content_platform_deliveries_account_owner_fk
+    foreign key (user_id, social_account_id)
+    references public.social_accounts(user_id, id) on delete restrict,
   constraint content_platform_deliveries_claim_pair
     check ((claim_token is null and claim_expires_at is null)
         or (claim_token is not null and claim_expires_at is not null)),
@@ -251,7 +254,7 @@ $$;
 create or replace function public.recover_expired_content_platform_deliveries()
 returns integer
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $$
 declare
