@@ -1436,16 +1436,12 @@ const totalDailyPosts = categories.reduce((total, category) => {
                 {isAdmin && activePage === "Auto-Pilot" && (
                   <div className="mt-6 space-y-5">
                     <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-5">
-                      <h3 className="font-semibold">Folder-based Auto-Pilot</h3>
+                      <h3 className="font-semibold">Folder Auto-Pilot</h3>
                       <p className="mt-2 text-sm text-slate-300">
-                        The active workflow uses one existing content folder, the social accounts you attach to it,
-                        and separate daily video/image quotas and posting times for each account.
+                        Upload a folder, tick the accounts it should post to and set how many posts a day.
+                        Posts are spread between your first and last time, and each account stops when the folder has all been posted.
                       </p>
-                      <p className="mt-2 text-sm text-slate-400">
-                        The old Facebook-only daily scheduler and its category preview have been removed from this dashboard.
-                        The new scheduler is being connected to its settings screen before it can be enabled.
-                      </p>
-                      <div className="mt-4 flex flex-wrap gap-3"><Link href="/auto-pilot" className="inline-flex rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-black hover:bg-emerald-400">Configure folder Auto-Pilot</Link><Link href="/shared-media" className="inline-flex rounded-lg border border-white/15 px-4 py-2.5 text-sm font-semibold hover:bg-white/5">Browse shared media folders</Link></div>
+                      <div className="mt-4 flex flex-wrap gap-3"><Link href="/auto-pilot" className="inline-flex rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-black hover:bg-emerald-400">Set up auto-posting</Link><Link href="/shared-media" className="inline-flex rounded-lg border border-white/15 px-4 py-2.5 text-sm font-semibold hover:bg-white/5">Browse shared media folders</Link></div>
                     </div>
                   </div>
                 )}
