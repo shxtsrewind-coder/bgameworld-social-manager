@@ -5,6 +5,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import LogoutButton from "@/components/logout-button";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { AutopilotHistory, AutopilotOverview, AutopilotStatusCard, useAutopilotOverview } from "@/components/dashboard/autopilot-dashboard";
 
 type Category = {
   id: string;
@@ -53,15 +55,6 @@ type QueueEntry = {
   createdAt: string;
 };
 
-type PublishingHistoryRow = {
-  id: string;
-  content_id: string | null;
-  platform: string;
-  status: string;
-  published_at: string | null;
-  created_at: string;
-};
-
 type CategorySetting = {
   postsPerDay: number;
   enabled: boolean;
@@ -85,7 +78,9 @@ const navigation = [
 ];
 
 export default function Dashboard() {
+  const router = useRouter();
   const [activePage, setActivePage] = useState("Overview");
+  const overview = useAutopilotOverview(activePage === "Publishing history" ? 300 : 30);
   const [applicationRole, setApplicationRole] = useState<"owner" | "admin" | "editor" | null>(null);
   const isAdmin = applicationRole === "owner" || applicationRole === "admin";
   const visibleNavigation = navigation.filter((item) =>
@@ -96,7 +91,6 @@ export default function Dashboard() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>([]);
   const [selectedLibraryFolderId, setSelectedLibraryFolderId] = useState<string | null>(null);
-  const [publishingHistory, setPublishingHistory] = useState<PublishingHistoryRow[]>([]);
   const [queueEntries, setQueueEntries] = useState<QueueEntry[]>([]);
   const [queueActionId, setQueueActionId] = useState("");
 
@@ -607,7 +601,6 @@ export default function Dashboard() {
       if (!selectedSocialAccountId) {
         setPosts([]);
         setMediaAssets([]);
-        setPublishingHistory([]);
         setQueueEntries([]);
         setLoading(false);
         return;
@@ -704,24 +697,6 @@ export default function Dashboard() {
       }
 
       setMediaAssets((imageData ?? []) as MediaAsset[]);
-
-      const { data: historyData, error: historyError } = await supabase
-        .from("publishing_history")
-        .select("id, content_id, platform, status, published_at, created_at")
-        .eq("user_id", user.id)
-        .eq("social_account_id", selectedSocialAccountId)
-        .order("created_at", { ascending: false })
-        .limit(100);
-
-      if (!active) return;
-
-      if (historyError) {
-        setError("Could not load your publishing history. Please refresh and try again.");
-        setLoading(false);
-        return;
-      }
-
-      setPublishingHistory((historyData ?? []) as PublishingHistoryRow[]);
 
       const queueResponse = await fetch(`/api/publishing-queue?socialAccountId=${encodeURIComponent(selectedSocialAccountId)}`, {
         method: "GET",
@@ -1118,10 +1093,6 @@ export default function Dashboard() {
     setShowModal(true);
   }
 
-  const drafts = posts.filter((post) => post.status === "draft");
-  const scheduled = posts.filter(
-    (post) => post.status === "scheduled"
-  ).length;
 const totalDailyPosts = categories.reduce((total, category) => {
     const setting = autoPilotCategorySettings[category.id];
     return total + (
@@ -1152,11 +1123,11 @@ const totalDailyPosts = categories.reduce((total, category) => {
                 key={item.name}
                 onClick={() => {
                   if (item.name === "Upload media") {
-                    window.location.href = "/media-library";
+                    router.push("/shared-media");
                     return;
                   }
                   if (item.name === "Auto-Pilot") {
-                    window.location.href = "/auto-pilot";
+                    router.push("/auto-pilot");
                     return;
                   }
                   setActivePage(item.name);
@@ -1173,26 +1144,7 @@ const totalDailyPosts = categories.reduce((total, category) => {
             ))}
           </nav>
 
-          <div className="mt-auto rounded-xl border border-white/10 bg-white/[0.03] p-4">
-            <p className="text-sm font-semibold">Publishing status</p>
-            <p className="mt-2 text-xs text-slate-400">
-              {facebookConnected
-                ? "Your Facebook Page is connected."
-                : "Check your Facebook Page connection."}
-            </p>
-            <div className="mt-4 h-1.5 rounded-full bg-slate-800">
-              <div
-                className={`h-1.5 rounded-full ${
-                  facebookConnected
-                    ? "w-full bg-emerald-500"
-                    : "w-1/3 bg-blue-500"
-                }`}
-              />
-            </div>
-            <p className="mt-2 text-xs text-slate-500">
-              {facebookConnected ? "Facebook connected" : "Connection pending"}
-            </p>
-          </div>
+          <AutopilotStatusCard data={overview.data} />
         </aside>
 
         <section className="min-w-0 flex-1">
@@ -1230,7 +1182,11 @@ const totalDailyPosts = categories.reduce((total, category) => {
                   key={item.name}
                   onClick={() => {
                   if (item.name === "Upload media") {
-                    window.location.href = "/media-library";
+                    router.push("/shared-media");
+                    return;
+                  }
+                  if (item.name === "Auto-Pilot") {
+                    router.push("/auto-pilot");
                     return;
                   }
                   setActivePage(item.name);
@@ -1261,155 +1217,13 @@ const totalDailyPosts = categories.reduce((total, category) => {
             )}
 
             {activePage === "Overview" && (
-              <>
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <h2 className="text-2xl font-bold">
-                      Welcome back 👋
-                    </h2>
-                    <p className="mt-1 text-sm text-slate-400">
-                      Here&apos;s what&apos;s happening with your content.
-                    </p>
-                  </div>
-
-                  <button
-                    onClick={openAddModal}
-                    className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold hover:bg-blue-500"
-                  >
-                    + Create Facebook post
-                  </button>
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                  {[
-                    ["Total content", posts.length, "Saved in your library"],
-                    ["Scheduled posts", scheduled, "Waiting to publish"],
-                    [
-                      "Connected accounts",
-                      String(
-                        facebookPages.filter((page) => page.connected).length +
-                        instagramAccounts.filter((account) => account.connected).length +
-                        youtubeConnections.length
-                      ),
-                      "Across Facebook, Instagram and YouTube",
-                    ],
-                    ["Drafts", drafts.length, "Saved for publishing"],
-                  ].map(([label, value, description]) => (
-                    <div
-                      key={String(label)}
-                      className="rounded-2xl border border-white/10 bg-[#111827] p-5"
-                    >
-                      <p className="text-sm text-slate-400">{label}</p>
-                      <p className="mt-3 text-3xl font-bold">{value}</p>
-                      <p className="mt-2 text-xs text-slate-500">
-                        {description}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="grid gap-5 xl:grid-cols-3">
-                  <div className="rounded-2xl border border-white/10 bg-[#111827] p-6 xl:col-span-2">
-                    <div className="mb-5 flex items-center justify-between">
-                      <div>
-                        <h3 className="font-semibold">
-                          Recently added content
-                        </h3>
-                        <p className="mt-1 text-xs text-slate-500">
-                          Your latest saved posts
-                        </p>
-                      </div>
-
-                      <button
-                        onClick={() => setActivePage("Content library")}
-                        className="text-sm text-blue-400 hover:text-blue-300"
-                      >
-                        View library →
-                      </button>
-                    </div>
-
-                    {loading ? (
-                      <p className="text-sm text-slate-400">
-                        Loading your content...
-                      </p>
-                    ) : posts.length === 0 ? (
-                      <p className="text-sm text-slate-400">
-                        Your library is empty. Create your first Facebook post.
-                      </p>
-                    ) : (
-                      <div className="space-y-3">
-                        {posts.slice(0, 5).map((post) => (
-                          <div
-                            key={post.id}
-                            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/5 bg-white/[0.03] p-4"
-                          >
-                            <div>
-                              <p className="text-sm font-medium">
-                                {post.title}
-                              </p>
-                              <p className="mt-1 text-xs text-slate-500">
-                                {post.category} · {post.mediaType} · {post.date}
-                              </p>
-                            </div>
-
-                            <span className="rounded-full bg-blue-500/10 px-3 py-1 text-xs capitalize text-blue-400">
-                              {post.status}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="rounded-2xl border border-white/10 bg-[#111827] p-6">
-                    <h3 className="font-semibold">Your content mix</h3>
-                    <p className="mt-1 text-xs text-slate-500">
-                      Saved content by category
-                    </p>
-
-                    <div className="mt-7 space-y-5">
-                      {categories.map((category, index) => {
-                        const count = posts.filter(
-                          (post) => post.category === category.name
-                        ).length;
-
-                        const percentage =
-                          posts.length > 0
-                            ? (count / posts.length) * 100
-                            : 0;
-
-                        return (
-                          <div key={category.id}>
-                            <div className="mb-2 flex justify-between text-sm">
-                              <span>{category.name}</span>
-                              <span className="text-slate-400">
-                                {count}
-                              </span>
-                            </div>
-
-                            <div className="h-2 rounded-full bg-slate-800">
-                              <div
-                                className={`h-2 rounded-full ${
-                                  index % 2 === 0
-                                    ? "bg-blue-500"
-                                    : "bg-purple-500"
-                                }`}
-                                style={{ width: `${percentage}%` }}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-
-                      {categories.length === 0 && (
-                        <p className="text-sm text-slate-400">
-                          No categories found.
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </>
+              <AutopilotOverview
+                data={overview.data}
+                loading={overview.loading}
+                error={overview.error}
+                reload={() => void overview.reload()}
+                onOpenAccounts={() => setActivePage("Social accounts")}
+              />
             )}
 
             {activePage !== "Overview" && (
@@ -1646,42 +1460,12 @@ const totalDailyPosts = categories.reduce((total, category) => {
                 )}
 
                 {activePage === "Publishing history" && (
-                  <div className="mt-6 space-y-3">
-                    {loading ? (
-                      <p className="text-sm text-slate-400">Loading your publishing history...</p>
-                    ) : publishingHistory.length === 0 ? (
-                      <p className="text-sm text-slate-400">Your publishing activity will appear here.</p>
-                    ) : (
-                      publishingHistory.map((entry) => {
-                        const relatedPost = posts.find((post) => post.id === entry.content_id);
-                        const eventDate = entry.published_at ?? entry.created_at;
-                        const normalizedStatus = entry.status.toLowerCase();
-                        const statusLabel = normalizedStatus.replaceAll("_", " ");
-                        const isSuccess = normalizedStatus === "published" || normalizedStatus === "success";
-
-                        return (
-                          <div key={entry.id} className="rounded-xl border border-white/5 bg-white/[0.03] p-4">
-                            <div className="flex flex-wrap items-start justify-between gap-3">
-                              <div className="min-w-0">
-                                <p className="text-sm font-medium">{relatedPost?.title ?? "Post activity"}</p>
-                                <p className="mt-1 text-xs text-slate-500">
-                                  {entry.platform} · {new Date(eventDate).toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short" })}
-                                </p>
-                              </div>
-                              <span className={`rounded-full px-3 py-1 text-xs capitalize ${isSuccess ? "bg-emerald-500/10 text-emerald-400" : "bg-amber-500/10 text-amber-300"}`}>
-                                {statusLabel}
-                              </span>
-                            </div>
-                            {!isSuccess && (
-                              <p className="mt-2 text-xs text-slate-400">
-                                This publishing attempt did not complete successfully. Check your Page connection and post, then review before retrying.
-                              </p>
-                            )}
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
+                  <AutopilotHistory
+                    data={overview.data}
+                    loading={overview.loading}
+                    error={overview.error}
+                    reload={() => void overview.reload()}
+                  />
                 )}
 
                 {activePage === "Calendar" && (
