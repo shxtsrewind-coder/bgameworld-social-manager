@@ -2,25 +2,26 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
 import { generateCaption } from "@/lib/ai/generate-caption";
-import { selectRotationMedia } from "./rotation-selection.mjs";
+import { selectNextMedia } from "./rotation-selection.mjs";
+import { getDailySlots, localDateKey, nextDateKey, openSlots, zonedInstant } from "./posting-slot.mjs";
 
 type Setting = {
   id: string;
   user_id: string;
   category_id: string;
   social_account_id: string;
-  daily_videos: number;
-  daily_images: number;
+  daily_posts: number;
   posting_time: string;
+  window_end_time: string;
   timezone: string;
+  exhausted_at: string | null;
 };
 
 type Media = {
   id: string;
   media_type: "image" | "video";
-  media_path: string;
   created_at: string;
 };
 
@@ -29,20 +30,36 @@ type Delivery = {
   content_id: string;
   status: string;
   rotation_number: number;
+  attempts: number;
+  caption: string | null;
   scheduled_at: string;
 };
 
+// Deliveries in these states use up one of the day's posts.
 const COUNTED_STATUSES = ["scheduled", "processing", "published", "uncertain"];
+// A run this many minutes late for a slot still fills it; later runs skip it.
+const GRACE_MINUTES = 30;
+// Deliveries (and their AI captions) are created this far ahead of their slot.
+const HORIZON_MINUTES = 60;
+const PAGE_SIZE = 1000;
 
-import { getPostingSlot, zonedInstant } from "./posting-slot.mjs";
+/** Reads every row of a query, page by page, past the API's row limit. */
+async function fetchAll<T>(
+  page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: PostgrestError | null }>,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await page(from, from + PAGE_SIZE - 1);
+    if (error) throw error;
+    rows.push(...(data ?? []));
+    if (!data || data.length < PAGE_SIZE) return rows;
+  }
+}
 
 function localDayBounds(dateKey: string, timezone: string) {
-  const [year, month, day] = dateKey.split("-").map(Number);
-  const nextDate = new Date(Date.UTC(year, month - 1, day + 1));
-  const nextKey = `${nextDate.getUTCFullYear()}-${String(nextDate.getUTCMonth() + 1).padStart(2, "0")}-${String(nextDate.getUTCDate()).padStart(2, "0")}`;
   return {
     start: zonedInstant(dateKey, "00:00", timezone).toISOString(),
-    end: zonedInstant(nextKey, "00:00", timezone).toISOString(),
+    end: zonedInstant(nextDateKey(dateKey), "00:00", timezone).toISOString(),
   };
 }
 
@@ -50,10 +67,19 @@ export type FolderAutopilotSummary = {
   settingsProcessed: number;
   deliveriesCreated: number;
   deliveriesRequeued: number;
+  foldersUsedUp: number;
   skipped: number;
   errors: string[];
 };
 
+/**
+ * Plans upcoming posts for every enabled folder/account pair.
+ *
+ * Each pair posts `daily_posts` times a day, spread evenly from posting_time to
+ * window_end_time in its timezone. A delivery is created up to an hour before
+ * its slot. Each item in the folder is posted once per account; when none are
+ * left the pair is flagged as used up and resumes when new media is added.
+ */
 export async function generateFolderAccountDeliveries({
   supabase,
   now = new Date(),
@@ -63,12 +89,12 @@ export async function generateFolderAccountDeliveries({
 }): Promise<FolderAutopilotSummary> {
   const summary: FolderAutopilotSummary = {
     settingsProcessed: 0, deliveriesCreated: 0, deliveriesRequeued: 0,
-    skipped: 0, errors: [],
+    foldersUsedUp: 0, skipped: 0, errors: [],
   };
 
   const { data: settings, error } = await supabase
     .from("folder_account_autopilot_settings")
-    .select("id,user_id,category_id,social_account_id,daily_videos,daily_images,posting_time,timezone")
+    .select("id,user_id,category_id,social_account_id,daily_posts,posting_time,window_end_time,timezone,exhausted_at")
     .eq("enabled", true);
   if (error) throw new Error(`Could not load folder Auto-Pilot settings: ${error.message}`);
 
@@ -97,118 +123,111 @@ export async function generateFolderAccountDeliveries({
     };
 
     try {
-      await renewSchedulerLock();
-      const postingSlot = getPostingSlot({
-        now,
-        postingTime: setting.posting_time,
-        timezone: setting.timezone,
-        graceMinutes: 30,
-      });
-
-      // Runs within 30 minutes of the posting time may catch up. If a run is
-      // later than that, prepare the next local day rather than publishing late.
-      if (!postingSlot) {
-        summary.skipped++;
-        continue;
-      }
-
-      const { dateKey, scheduledAt } = postingSlot;
-
       const { data: account, error: accountError } = await supabase
         .from("social_accounts").select("platform,is_connected")
         .eq("id", setting.social_account_id).eq("user_id", setting.user_id).maybeSingle();
       if (accountError) throw accountError;
       if (!account?.is_connected) { summary.skipped++; continue; }
 
-      const videoQuota = setting.daily_videos;
-      const imageQuota = account.platform === "youtube" ? 0 : setting.daily_images;
-      if (videoQuota + imageQuota === 0) { summary.skipped++; continue; }
+      const mediaTypes = account.platform === "youtube" ? ["video"] : ["image", "video"];
+      const eligible = await fetchAll<Media>((from, to) => supabase
+        .from("content").select("id,media_type,created_at")
+        .eq("user_id", setting.user_id).eq("category_id", setting.category_id)
+        .in("status", ["draft", "ready", "published"])
+        .not("media_path", "is", null).neq("media_path", "")
+        .in("media_type", mediaTypes)
+        .order("created_at", { ascending: true }).order("id", { ascending: true })
+        .range(from, to));
 
+      // Only the latest rotation matters; earlier rotations are finished.
+      const { data: latest, error: latestError } = await supabase
+        .from("content_platform_deliveries").select("rotation_number")
+        .eq("user_id", setting.user_id).eq("category_id", setting.category_id)
+        .eq("social_account_id", setting.social_account_id)
+        .order("rotation_number", { ascending: false }).limit(1).maybeSingle();
+      if (latestError) throw latestError;
+      const history = latest ? await fetchAll<Delivery>((from, to) => supabase
+        .from("content_platform_deliveries")
+        .select("id,content_id,status,rotation_number,attempts,caption,scheduled_at")
+        .eq("user_id", setting.user_id).eq("category_id", setting.category_id)
+        .eq("social_account_id", setting.social_account_id)
+        .eq("rotation_number", latest.rotation_number)
+        .order("id", { ascending: true })
+        .range(from, to)) : [];
+
+      // Today's slots and how many are still open.
+      const dateKey = localDateKey(now, setting.timezone);
       const bounds = localDayBounds(dateKey, setting.timezone);
       const { data: todays, error: todayError } = await supabase
-        .from("content_platform_deliveries")
-        .select("id,content_id,status,rotation_number,scheduled_at")
+        .from("content_platform_deliveries").select("scheduled_at")
         .eq("user_id", setting.user_id).eq("category_id", setting.category_id)
         .eq("social_account_id", setting.social_account_id)
         .gte("scheduled_at", bounds.start).lt("scheduled_at", bounds.end)
         .in("status", COUNTED_STATUSES);
       if (todayError) throw todayError;
-
-      const todayRows = (todays ?? []) as Delivery[];
-      const todayContentIds = [...new Set(todayRows.map((row) => row.content_id))];
-      let todayVideos = 0;
-      let todayImages = 0;
-      if (todayContentIds.length) {
-        const { data: todayMedia, error: todayMediaError } = await supabase
-          .from("content").select("id,media_type").in("id", todayContentIds).eq("user_id", setting.user_id);
-        if (todayMediaError) throw todayMediaError;
-        const mediaTypes = new Map((todayMedia ?? []).map((item) => [item.id, item.media_type]));
-        // Count delivery rows, not unique content IDs: the same item may legitimately
-        // appear in a later rotation on the same local day and still consumes quota.
-        for (const delivery of todayRows) {
-          const mediaType = mediaTypes.get(delivery.content_id);
-          if (mediaType === "video") todayVideos++;
-          if (mediaType === "image") todayImages++;
-        }
-      }
-      const remainingVideos = Math.max(0, videoQuota - todayVideos);
-      const remainingImages = Math.max(0, imageQuota - todayImages);
-      if (remainingVideos + remainingImages === 0) { summary.skipped++; continue; }
-
-      const { data: allRows, error: historyError } = await supabase
-        .from("content_platform_deliveries")
-        .select("id,content_id,status,rotation_number,scheduled_at")
-        .eq("user_id", setting.user_id).eq("category_id", setting.category_id)
-        .eq("social_account_id", setting.social_account_id)
-        .order("rotation_number", { ascending: true });
-      if (historyError) throw historyError;
-      const history = (allRows ?? []) as Delivery[];
-
-      const { data: media, error: mediaError } = await supabase
-        .from("content").select("id,media_type,media_path,created_at")
-        .eq("user_id", setting.user_id).eq("category_id", setting.category_id)
-        .in("status", ["draft", "ready", "published"])
-        .not("media_path", "is", null).neq("media_path", "")
-        .in("media_type", account.platform === "youtube" ? ["video"] : ["image", "video"])
-        .order("created_at", { ascending: true }).order("id", { ascending: true });
-      if (mediaError) throw mediaError;
-
-      const eligible = (media ?? []) as Media[];
-      if (!eligible.length) { summary.skipped++; continue; }
-
-      const { rotation, selected } = selectRotationMedia({
-        eligible,
-        history,
-        remainingVideos,
-        remainingImages,
+      const todayTimes = (todays ?? []).map((row) => row.scheduled_at as string);
+      const slots = openSlots({
+        slots: getDailySlots({
+          dateKey,
+          startTime: setting.posting_time,
+          endTime: setting.window_end_time,
+          count: setting.daily_posts,
+          timezone: setting.timezone,
+        }),
+        existingTimes: todayTimes,
+        remaining: setting.daily_posts - todayTimes.length,
+        now,
+        graceMinutes: GRACE_MINUTES,
+        horizonMinutes: HORIZON_MINUTES,
       });
 
-      for (const item of selected) {
+      const { rotation, selected, exhausted } = selectNextMedia({ eligible, history, count: slots.length });
+
+      // Flag or clear "folder used up" for this account.
+      if (exhausted !== Boolean(setting.exhausted_at)) {
+        const { error: flagError } = await supabase
+          .from("folder_account_autopilot_settings")
+          .update({ exhausted_at: exhausted ? now.toISOString() : null })
+          .eq("id", setting.id);
+        if (flagError) throw flagError;
+      }
+      if (exhausted) summary.foldersUsedUp++;
+      if (!selected.length) { summary.skipped++; continue; }
+
+      for (const [index, item] of selected.entries()) {
+        const scheduledAt = slots[index].toISOString();
         await renewSchedulerLock();
-        const failed = history.find((row) =>
-          row.content_id === item.id && row.rotation_number === rotation && row.status === "failed",
-        );
-        const caption = await generateCaption({ supabase, userId: setting.user_id, contentId: item.id });
+        // An item that failed or was cancelled in this rotation already has a row;
+        // reuse it (and its caption) rather than inserting a duplicate.
+        const previous = history.find((row) =>
+          row.content_id === item.id && (row.status === "failed" || row.status === "cancelled"));
+        const caption = previous?.caption?.trim()
+          || await generateCaption({ supabase, userId: setting.user_id, contentId: item.id });
         await renewSchedulerLock();
 
-        if (failed) {
+        if (previous) {
           const { data: updated, error: updateError } = await supabase
             .from("content_platform_deliveries")
             .update({
-              scheduled_at: scheduledAt.toISOString(), caption, status: "scheduled",
-              attempts: 0, claim_token: null, claim_expires_at: null, last_error: null,
+              scheduled_at: scheduledAt, caption, status: "scheduled",
+              claim_token: null, claim_expires_at: null, last_error: null,
               updated_at: now.toISOString(),
             })
-            .eq("id", failed.id).eq("status", "failed").select("id").maybeSingle();
+            .eq("id", previous.id).eq("status", previous.status).select("id").maybeSingle();
           if (updateError) throw updateError;
-          if (updated) summary.deliveriesRequeued++;
-          else summary.skipped++;
+          if (!updated) { summary.skipped++; continue; }
+          const { error: historyError } = await supabase.from("content_platform_delivery_history").insert({
+            delivery_id: previous.id, user_id: setting.user_id, event: "retry_scheduled",
+            attempt_number: previous.attempts, details: { scheduled_at: scheduledAt },
+          });
+          if (historyError) summary.errors.push(`Delivery ${previous.id}: requeued, but history logging failed: ${historyError.message}`);
+          summary.deliveriesRequeued++;
           continue;
         }
 
         const { error: insertError } = await supabase.from("content_platform_deliveries").insert({
           user_id: setting.user_id, content_id: item.id, category_id: setting.category_id,
-          social_account_id: setting.social_account_id, scheduled_at: scheduledAt.toISOString(),
+          social_account_id: setting.social_account_id, scheduled_at: scheduledAt,
           caption, status: "scheduled", rotation_number: rotation,
         });
         if (insertError) {
@@ -217,7 +236,6 @@ export async function generateFolderAccountDeliveries({
         }
         summary.deliveriesCreated++;
       }
-      if (!selected.length) summary.skipped++;
     } catch (err) {
       summary.errors.push(`Setting ${setting.id}: ${err instanceof Error ? err.message : "Unknown scheduling error"}`);
     } finally {

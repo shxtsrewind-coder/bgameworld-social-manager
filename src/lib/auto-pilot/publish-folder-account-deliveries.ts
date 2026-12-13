@@ -63,6 +63,18 @@ export async function publishFolderAccountDeliveries({
     summary.errors.push(`Marked ${recovered} expired delivery/deliveries uncertain; manual reconciliation is required before retry.`);
   }
 
+  // If the scheduler was down, posts more than an hour late are cancelled (and
+  // their items reused in later slots) rather than all going out at once.
+  const { data: missed, error: missedError } = await supabase.rpc(
+    "cancel_missed_content_platform_deliveries",
+    { p_max_late_minutes: 60 },
+  );
+  if (missedError) {
+    summary.errors.push(`Missed-delivery cleanup failed: ${missedError.message}`);
+  } else if (typeof missed === "number" && missed > 0) {
+    summary.skipped += missed;
+  }
+
   const { data, error } = await supabase.rpc(
     "claim_due_content_platform_deliveries",
     { p_batch_size: Math.min(Math.max(batchSize, 1), 5), p_lease_seconds: 900 },

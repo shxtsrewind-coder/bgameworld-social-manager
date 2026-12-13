@@ -1,14 +1,25 @@
-export type PostingSlot = {
-  dateKey: string;
-  scheduledAt: Date;
-  isNextDay: boolean;
-};
-
 export function localDateKey(date: Date, timezone: string): string;
 export function zonedInstant(dateKey: string, time: string, timezone: string): Date;
-export function getPostingSlot(args: {
-  now: Date;
-  postingTime: string;
+export function nextDateKey(dateKey: string): string;
+export function getDailySlots(args: {
+  dateKey: string;
+  startTime: string;
+  endTime: string;
+  count: number;
   timezone: string;
+}): Date[];
+export function openSlots(args: {
+  slots: Date[];
+  existingTimes: Array<string | Date>;
+  remaining: number;
+  now: Date;
   graceMinutes?: number;
-}): PostingSlot | null;
+  horizonMinutes?: number;
+}): Date[];
+export function nextSlotAfter(args: {
+  now: Date;
+  startTime: string;
+  endTime: string;
+  count: number;
+  timezone: string;
+}): Date | null;
