@@ -8,9 +8,15 @@ type Kpis = {
   postedToday: number; postedLast7Days: number; leftToday: number;
   nextPost: { at: string; accountId: string; folderName: string } | null;
   accountsPosting: number; accountsConnected: number; needsAttention: number;
+  audience?: { total: number | null; change1d: number | null; change7d: number | null; accounts: number };
+};
+type Growth = {
+  followers: number | null; updatedAt: string | null; views: number | null; mediaCount: number | null;
+  change1d: number | null; change7d: number | null; change30d: number | null;
+  trackingSince: string | null; changeSinceStart: number | null; history: Array<{ date: string; followers: number }>;
 };
 type Timer = { tracking: boolean; lastRunAt: string | null; minutesSinceRun: number | null; healthy: boolean | null; lastSummary: Record<string, unknown> | null };
-type AccountRow = { id: string; platform: string; name: string; connected: boolean; folders: string[]; postedToday: number; plannedToday: number; nextPostAt: string | null; lastPostedAt: string | null; lastPostLink: string | null };
+type AccountRow = { id: string; platform: string; name: string; connected: boolean; folders: string[]; postedToday: number; plannedToday: number; nextPostAt: string | null; lastPostedAt: string | null; lastPostLink: string | null; postsThisWeek?: number; audienceLabel?: string; growth?: Growth };
 type FolderRow = { settingId: string; folderId: string; folderName: string; accountId: string; enabled: boolean; exhausted: boolean; dailyPosts: number; startTime: string; endTime: string; timezone: string; totalItems: number; posted: number; scheduled: number; remaining: number; daysLeft: number | null; nextPostAt: string | null; lastPublishedAt: string | null; skippedFailures: number; needsReview: number; lastError: string | null };
 type PostRow = { key?: string; id?: string; at: string; state: State; accountId: string; folderName: string; title: string | null; mediaType: string | null; link: string | null; error: string | null };
 type Attention = { level: "error" | "warning" | "info"; title: string; detail: string; action?: "auto-pilot" | "social-accounts" };
@@ -55,6 +61,65 @@ function ago(minutes: number | null) {
   if (minutes < 60) return `${minutes} min ago`;
   const hours = Math.floor(minutes / 60);
   return hours < 48 ? `${hours} h ago` : `${Math.floor(hours / 24)} days ago`;
+}
+
+const fullNumber = (value: number) => new Intl.NumberFormat("en").format(value);
+export function formatCount(value: number | null | undefined) {
+  if (value === null || value === undefined) return "—";
+  return Math.abs(value) < 10000 ? fullNumber(value) : new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+}
+
+function Change({ label, value, pending }: { label: string; value: number | null; pending: string }) {
+  const tone = value === null ? "text-slate-500" : value > 0 ? "text-emerald-300" : value < 0 ? "text-rose-300" : "text-slate-300";
+  return <div className="rounded-lg bg-white/[0.04] px-2 py-1.5" title={value === null ? pending : `${value > 0 ? "+" : ""}${fullNumber(value)}`}>
+    <p className="text-[10px] uppercase tracking-wider text-slate-500">{label}</p>
+    <p className={`text-sm font-semibold ${tone}`}>{value === null ? "—" : `${value > 0 ? "+" : ""}${formatCount(value)}`}</p>
+  </div>;
+}
+
+function Sparkline({ points }: { points: Array<{ date: string; followers: number }> }) {
+  if (points.length < 2) return <div className="flex h-10 items-center text-[11px] text-slate-500">The trend line builds up day by day.</div>;
+  const values = points.map((point) => point.followers);
+  const min = Math.min(...values), max = Math.max(...values);
+  const span = max - min || 1;
+  const width = 200, height = 40;
+  const path = points.map((point, index) => `${(index / (points.length - 1)) * width},${height - 3 - ((point.followers - min) / span) * (height - 6)}`).join(" ");
+  const up = values[values.length - 1] >= values[0];
+  return <svg viewBox={`0 0 ${width} ${height}`} className="h-10 w-full" preserveAspectRatio="none" role="img" aria-label={`From ${fullNumber(values[0])} to ${fullNumber(values[values.length - 1])} over ${points.length} days`}>
+    <polyline points={path} fill="none" stroke={up ? "#34d399" : "#fb7185"} strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" />
+  </svg>;
+}
+
+function GrowthSection({ accounts }: { accounts: AccountRow[] }) {
+  const connected = accounts.filter((account) => account.connected);
+  const hasHistory = connected.some((account) => account.growth?.change1d !== null && account.growth?.change1d !== undefined);
+  return <Card title="Account growth" subtitle={!hasHistory ? "Counts are saved every hour. Daily, weekly and monthly changes fill in as the days pass." : "Followers and subscribers, updated every hour"}>
+    {connected.length === 0 ? <p className="text-sm text-slate-400">Connect an account to start tracking its growth.</p> : <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {connected.map((account) => {
+        const growth = account.growth;
+        const pending = growth?.trackingSince ? `Tracking since ${growth.trackingSince}` : "Not tracked yet";
+        return <div key={account.id} className="rounded-xl border border-white/5 bg-white/[0.03] p-4">
+          <div className="flex items-center gap-2"><PlatformChip platform={account.platform} /><span className="min-w-0 flex-1 truncate text-sm font-medium">{account.name}</span></div>
+          {!growth?.updatedAt ? <p className="mt-4 text-xs text-slate-400">The first count appears within the hour, after the next auto-posting run.</p> : <>
+            <p className="mt-3 text-3xl font-bold" title={growth.followers === null ? undefined : fullNumber(growth.followers)}>{growth.followers === null ? "Hidden" : formatCount(growth.followers)}</p>
+            <p className="text-xs text-slate-500">{growth.followers === null && account.platform === "youtube" ? "This channel hides its subscriber count" : account.audienceLabel ?? "followers"}</p>
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              <Change label="Today" value={growth.change1d} pending={pending} />
+              <Change label="7 days" value={growth.change7d} pending={pending} />
+              <Change label="30 days" value={growth.change30d} pending={pending} />
+            </div>
+            <div className="mt-3"><Sparkline points={growth.history} /></div>
+            <p className="mt-2 text-xs text-slate-400">
+              {account.postsThisWeek ?? 0} auto-post{account.postsThisWeek === 1 ? "" : "s"} this week
+              {growth.mediaCount !== null ? ` · ${formatCount(growth.mediaCount)} ${account.platform === "youtube" ? "videos" : "posts"} on the account` : ""}
+              {growth.views !== null ? ` · ${formatCount(growth.views)} views` : ""}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500">Updated {formatWhen(growth.updatedAt).toLowerCase()}{growth.trackingSince ? ` · tracking since ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${growth.trackingSince}T00:00:00Z`))}` : ""}</p>
+          </>}
+        </div>;
+      })}
+    </div>}
+  </Card>;
 }
 
 /** Loads the dashboard data and refreshes it every minute. */
@@ -145,6 +210,7 @@ export function AutopilotOverview({ data, loading, error, reload, onOpenAccounts
     { label: "Next post", value: kpis.nextPost ? formatTime(kpis.nextPost.at) : "—", note: kpis.nextPost ? `${nextAccount?.name ?? "Account"} · ${kpis.nextPost.folderName}` : "Nothing else planned today" },
     { label: "Still to go today", value: String(kpis.leftToday), note: "Booked or planned posts" },
     { label: "Accounts posting", value: `${kpis.accountsPosting}`, note: `${kpis.accountsConnected} connected in total` },
+    { label: "Audience", value: formatCount(kpis.audience?.total ?? null), note: kpis.audience?.total === null || kpis.audience === undefined ? "Counts appear after the next run" : kpis.audience.change7d !== null ? `${kpis.audience.change7d >= 0 ? "+" : ""}${formatCount(kpis.audience.change7d)} in 7 days` : kpis.audience.change1d !== null ? `${kpis.audience.change1d >= 0 ? "+" : ""}${formatCount(kpis.audience.change1d)} since yesterday` : `Followers + subscribers on ${kpis.audience.accounts} account${kpis.audience.accounts === 1 ? "" : "s"}` },
     { label: "Needs attention", value: String(kpis.needsAttention), note: kpis.needsAttention ? "See the list below" : "All clear", tone: kpis.needsAttention ? "text-rose-300" : "text-emerald-300" },
   ];
   const actionButton = (item: Attention) => item.action === "auto-pilot"
@@ -169,7 +235,7 @@ export function AutopilotOverview({ data, loading, error, reload, onOpenAccounts
       </div>
     </div>
 
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
       {tiles.map((tile) => <div key={tile.label} className="rounded-2xl border border-white/10 bg-[#111827] p-5">
         <p className="text-sm text-slate-400">{tile.label}</p>
         <p className={`mt-3 text-3xl font-bold ${tile.tone ?? ""}`}>{tile.value}</p>
@@ -188,6 +254,8 @@ export function AutopilotOverview({ data, loading, error, reload, onOpenAccounts
         </div>)}
       </div>
     </Card>}
+
+    <GrowthSection accounts={data.accounts} />
 
     <div className="grid gap-5 xl:grid-cols-3">
       <Card className="xl:col-span-2" title="Today's schedule" subtitle={`Every post for today in ${data.timezone} time. Posts are booked about an hour before they go out.`}>

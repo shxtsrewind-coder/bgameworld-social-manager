@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { generateFolderAccountDeliveries } from "@/lib/auto-pilot/generate-folder-account-deliveries";
 import { publishFolderAccountDeliveries } from "@/lib/auto-pilot/publish-folder-account-deliveries";
+import { refreshAccountStats, type StatsRefreshSummary } from "@/lib/stats/refresh-account-stats";
 
 export const maxDuration = 300;
 
@@ -53,6 +54,14 @@ export async function GET(request: Request) {
         const publishing = await publishFolderAccountDeliveries({ supabase, batchSize: 5 });
         console.info("Folder/account Auto-Pilot publishing completed:", publishing);
 
+        // Follower/subscriber counts, at most hourly; never blocks posting.
+        let stats: StatsRefreshSummary = { checked: 0, refreshed: 0, errors: [] };
+        try {
+          stats = await refreshAccountStats({ supabase });
+        } catch (error) {
+          stats.errors.push(error instanceof Error ? error.message : "Could not refresh account stats.");
+        }
+
         const errors = [...scheduling.errors, ...publishing.errors];
         await finishRunLog(supabase, runId, {
           scheduled: scheduling.deliveriesCreated + scheduling.deliveriesRequeued,
@@ -63,6 +72,8 @@ export async function GET(request: Request) {
           foldersUsedUp: scheduling.foldersUsedUp,
           errorCount: errors.length,
           errors: errors.slice(0, 5).map((message) => message.slice(0, 300)),
+          statsRefreshed: stats.refreshed,
+          statsErrors: stats.errors.slice(0, 5),
         });
       } catch (error) {
         console.error("Folder/account Auto-Pilot run failed:", error);
