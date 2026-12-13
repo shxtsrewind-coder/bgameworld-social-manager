@@ -1,6 +1,8 @@
 -- Folder Auto-Pilot trigger: calls the app every 5 minutes from inside Supabase.
 -- Live in project qzmzpvaoiihifcdnzyei since 2026-12-13 (cron job "folder-account-autopilot").
 --
+-- This is the only Auto-Pilot timer (the GitHub Actions timer and the old
+-- bgameworld-* Supabase jobs were removed on 2026-12-13).
 -- It reuses the Vault secrets the older bgameworld cron jobs already use:
 --   bgameworld_app_url      the live site, e.g. https://your-site.example (no trailing slash)
 --   bgameworld_cron_secret  must equal the app's CRON_SECRET environment variable
