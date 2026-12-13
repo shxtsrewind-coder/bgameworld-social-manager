@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test src/lib/auto-pilot/*.test.mjs"
+    "test": "node --test src/lib/auto-pilot/*.test.mjs src/lib/stats/*.test.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "0.12.7",

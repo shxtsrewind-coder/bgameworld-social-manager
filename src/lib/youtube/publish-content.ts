@@ -41,7 +41,7 @@ type YouTubeConnection = {
   token_expires_at: string | null;
 };
 
-async function getValidAccessToken(
+export async function getValidAccessToken(
   userId: string,
   channelId: string,
 ): Promise<string> {

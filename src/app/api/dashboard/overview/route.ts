@@ -5,6 +5,8 @@ import { buildTodaySchedule, daysOfContentLeft, postLink } from "@/lib/auto-pilo
 import type { ScheduleDelivery, ScheduleSetting } from "@/lib/auto-pilot/dashboard-schedule.mjs";
 import { localDateKey, nextSlotAfter, zonedInstant } from "@/lib/auto-pilot/posting-slot.mjs";
 import { MAX_FAILED_ATTEMPTS } from "@/lib/auto-pilot/rotation-selection.mjs";
+import { summarizeGrowth } from "@/lib/stats/growth.mjs";
+import type { StatsRow } from "@/lib/stats/growth.mjs";
 
 const DISPLAY_TIMEZONE = "Africa/Lagos";
 const TIMER_STALE_MINUTES = 15;
@@ -50,8 +52,9 @@ export async function GET(request: Request) {
     const windowStart = new Date(now.getTime() - 36 * 3600 * 1000).toISOString();
     const windowEnd = new Date(now.getTime() + 36 * 3600 * 1000).toISOString();
     const weekAgo = new Date(now.getTime() - 7 * 24 * 3600 * 1000).toISOString();
+    const statsFrom = new Date(now.getTime() - 40 * 24 * 3600 * 1000).toISOString().slice(0, 10);
 
-    const [accountsResult, settingsResult, statusResult, windowResult, recentResult, todayCount, weekCount, runResult] = await Promise.all([
+    const [accountsResult, settingsResult, statusResult, windowResult, recentResult, todayCount, weekCount, runResult, statsResult, weekPostsResult] = await Promise.all([
       admin.from("social_accounts").select("id,platform,account_name,is_connected").eq("user_id", user.id).in("platform", ["facebook", "instagram", "youtube"]).order("platform"),
       admin.from("folder_account_autopilot_settings").select("id,category_id,social_account_id,daily_posts,posting_time,window_end_time,timezone,enabled,exhausted_at").eq("user_id", user.id),
       admin.rpc("folder_autopilot_status", { p_user_id: user.id, p_max_failed_attempts: MAX_FAILED_ATTEMPTS }),
@@ -62,8 +65,10 @@ export async function GET(request: Request) {
       admin.from("content_platform_deliveries").select("id", { count: "exact", head: true }).eq("user_id", user.id).eq("status", "published").gte("published_at", todayStart),
       admin.from("content_platform_deliveries").select("id", { count: "exact", head: true }).eq("user_id", user.id).eq("status", "published").gte("published_at", weekAgo),
       admin.from("autopilot_runs").select("started_at,finished_at,summary,error").order("started_at", { ascending: false }).limit(1).maybeSingle(),
+      admin.from("social_account_stats").select("social_account_id,captured_on,followers,views,media_count,updated_at").eq("user_id", user.id).gte("captured_on", statsFrom).order("captured_on").limit(5000),
+      admin.from("content_platform_deliveries").select("social_account_id").eq("user_id", user.id).eq("status", "published").gte("published_at", weekAgo).limit(5000),
     ]);
-    for (const result of [accountsResult, settingsResult, statusResult, windowResult, recentResult, todayCount, weekCount]) {
+    for (const result of [accountsResult, settingsResult, statusResult, windowResult, recentResult, todayCount, weekCount, weekPostsResult]) {
       if (result.error) throw result.error;
     }
 
@@ -138,6 +143,13 @@ export async function GET(request: Request) {
       };
     });
 
+    // Follower/subscriber growth per account.
+    const statsRows = statsResult.error ? [] : ((statsResult.data ?? []) as Array<StatsRow & { social_account_id: string }>);
+    const postsThisWeek = new Map<string, number>();
+    for (const row of (weekPostsResult.data ?? []) as Array<{ social_account_id: string }>) {
+      postsThisWeek.set(row.social_account_id, (postsThisWeek.get(row.social_account_id) ?? 0) + 1);
+    }
+
     // Per account.
     const accountRows = accounts.map((account) => {
       const mine = folders.filter((folder) => folder.accountId === account.id);
@@ -153,6 +165,9 @@ export async function GET(request: Request) {
         nextPostAt: on.map((folder) => folder.nextPostAt).filter((value): value is string => Boolean(value)).sort()[0] ?? null,
         lastPostedAt: lastPost?.published_at ?? null,
         lastPostLink: lastPost ? describe(lastPost).link : null,
+        postsThisWeek: postsThisWeek.get(account.id) ?? 0,
+        audienceLabel: account.platform === "youtube" ? "subscribers" : "followers",
+        growth: summarizeGrowth({ rows: statsRows.filter((row) => row.social_account_id === account.id), today: todayKey }),
       };
     });
 
@@ -176,6 +191,8 @@ export async function GET(request: Request) {
         detail: "Supabase should call the app every 5 minutes. If this stays red, check that bgameworld_cron_secret in Supabase matches CRON_SECRET in Vercel.",
       });
     }
+    const statsErrors = Array.isArray(run?.summary?.statsErrors) ? (run.summary.statsErrors as string[]) : [];
+    if (statsErrors.length) attention.push({ level: "warning", title: "Couldn't update follower counts for some accounts", detail: statsErrors.join(" · ") });
     if (run?.error) attention.push({ level: "warning", title: "The last auto-posting run hit an error", detail: run.error });
     for (const account of accountRows) {
       if (!account.connected && account.folders.length) {
@@ -217,6 +234,14 @@ export async function GET(request: Request) {
         accountsPosting: accountRows.filter((account) => account.folders.length && account.connected).length,
         accountsConnected: accountRows.filter((account) => account.connected).length,
         needsAttention: attention.filter((item) => item.level !== "info").length,
+        audience: (() => {
+          const tracked = accountRows.filter((account) => account.connected && account.growth.followers !== null);
+          const sum = (field: "change1d" | "change7d") => {
+            const values = tracked.map((account) => account.growth[field]).filter((value): value is number => value !== null);
+            return values.length ? values.reduce((total, value) => total + value, 0) : null;
+          };
+          return { total: tracked.length ? tracked.reduce((total, account) => total + (account.growth.followers ?? 0), 0) : null, change1d: sum("change1d"), change7d: sum("change7d"), accounts: tracked.length };
+        })(),
       },
       timer: {
         tracking,
